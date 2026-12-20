@@ -5,8 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../controllers/network_controller.dart';
+import '../../core/app_nav.dart';
 import '../../core/app_scope.dart';
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
 import '../../models/short_video_model.dart';
 import '../../services/media_session_controller.dart';
 import '../../services/stream_extractor_service.dart';
@@ -44,6 +47,7 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
   Future<void> _chain = Future<void>.value();
   String? _boundId;
   String? _continuation;
+  String? _searchQuery;
   String? _loadError;
   String? _playError;
   var _index = 0;
@@ -133,6 +137,15 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
   }
 
   Future<void> _load() async {
+    if (!await ensureOnline(context)) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadError = context.tr('noInternetDot');
+      });
+      return;
+    }
+    if (!mounted) return;
     try {
       final page = await YStreamScope.of(context).innertube.shortsFeed();
       if (!mounted) return;
@@ -143,9 +156,10 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
         _items
           ..clear()
           ..addAll(shorts);
+        _searchQuery = page.searchQuery;
         _continuation = shorts.isEmpty ? null : page.continuation;
         _loading = false;
-        _loadError = shorts.isEmpty ? 'No shorts right now.' : null;
+        _loadError = shorts.isEmpty ? context.tr('noShorts') : null;
       });
       if (shorts.isNotEmpty) _request(0);
     } catch (error) {
@@ -162,8 +176,11 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
     if (_seeded || token == null || _paging || _loading) return;
     setState(() => _paging = true);
     try {
-      final page = await YStreamScope.of(context).innertube
-          .browse(continuation: token);
+      final innertube = YStreamScope.of(context).innertube;
+      final query = _searchQuery;
+      final page = query == null
+          ? await innertube.browse(continuation: token)
+          : await innertube.shortsFeed(continuation: token);
       if (!mounted) return;
       final seen = _items.map((item) => item.id).toSet();
       final extra = <ShortVideoModel>[
@@ -325,7 +342,9 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
       if (!mounted) return;
       final started = await showVideoDownloadSheet(context, playback);
       if (!started || !mounted) return;
-      messenger.showSnackBar(const SnackBar(content: Text('Download started')));
+      messenger.showSnackBar(
+        SnackBar(content: Text(context.tr('downloadStarted'))),
+      );
     } catch (error) {
       if (!mounted) return;
       messenger.showSnackBar(
@@ -342,12 +361,7 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
 
   void _openChannel(ShortVideoModel item) {
     if (item.channelId.isEmpty) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) =>
-            ChannelScreen(channelId: item.channelId, title: item.author),
-      ),
-    );
+    AppNav.to(ChannelScreen(channelId: item.channelId, title: item.author));
   }
 
   @override
@@ -363,7 +377,7 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  _loadError ?? 'No shorts right now.',
+                  _loadError ?? context.tr('noShorts'),
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: AppColors.textSecondary),
                 ),
@@ -382,11 +396,11 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
               },
               itemBuilder: (context, index) => _pageAt(index),
             ),
-          const Positioned(
+          Positioned(
             top: 0,
             left: 0,
             right: 0,
-            child: YStreamHeader(title: Text('Shorts')),
+            child: YStreamHeader(title: Text(context.tr('shorts'))),
           ),
         ],
       ),
@@ -524,17 +538,17 @@ class _ShortsScreenState extends State<ShortsScreen> with RouteAware {
                 icon: _muted
                     ? Icons.volume_off_rounded
                     : Icons.volume_up_rounded,
-                label: _muted ? 'Unmute' : 'Mute',
+                label: _muted ? context.tr('unmute') : context.tr('mute'),
                 onPressed: _mute,
               ),
               _tool(
                 icon: Icons.download_rounded,
-                label: 'Download',
+                label: context.tr('download'),
                 onPressed: () => _download(item),
               ),
               _tool(
                 icon: Icons.open_in_full_rounded,
-                label: 'Full player',
+                label: context.tr('fullPlayer'),
                 onPressed: () => _openFull(item),
               ),
             ],

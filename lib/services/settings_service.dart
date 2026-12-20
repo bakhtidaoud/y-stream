@@ -1,11 +1,14 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/getx.dart';
+import '../core/l10n.dart';
+
 enum PlaybackPreference { auto, p1080, p720, audioOnly }
 
 enum DownloadPreference { bestMp4, audioOnly }
 
-class SettingsService extends ChangeNotifier {
+class SettingsService extends GetxController {
   SharedPreferences? _prefs;
   PlaybackPreference playbackPreference = PlaybackPreference.auto;
   DownloadPreference downloadPreference = DownloadPreference.bestMp4;
@@ -16,6 +19,11 @@ class SettingsService extends ChangeNotifier {
   double captionFontSize = 18;
   int captionContrast = 1;
   int captionOffsetMs = 0;
+  String appLanguage = '';
+
+  bool get languageChosen => appLanguage.isNotEmpty;
+
+  String get languageCode => appLanguage.isEmpty ? 'en' : appLanguage;
 
   int get preferredHeight {
     return switch (playbackPreference) {
@@ -38,34 +46,35 @@ class SettingsService extends ChangeNotifier {
       captionFontSize = _prefs?.getDouble(_fontKey) ?? captionFontSize;
       captionContrast = _prefs?.getInt(_contrastKey) ?? captionContrast;
       captionOffsetMs = _prefs?.getInt(_offsetKey) ?? captionOffsetMs;
+      appLanguage = L10n.normalize(_prefs?.getString(_languageKey));
     } catch (error) {
       debugPrint('Settings unavailable: $error');
     }
-    notifyListeners();
+    update();
   }
 
   Future<void> setPlaybackPreference(PlaybackPreference value) async {
     playbackPreference = value;
     await _prefs?.setString(_playbackKey, value.name);
-    notifyListeners();
+    update();
   }
 
   Future<void> setDownloadPreference(DownloadPreference value) async {
     downloadPreference = value;
     await _prefs?.setString(_downloadKey, value.name);
-    notifyListeners();
+    update();
   }
 
   Future<void> setSkipSegmentPrompts(bool value) async {
     skipSegmentPrompts = value;
     await _prefs?.setBool(_skipKey, value);
-    notifyListeners();
+    update();
   }
 
   Future<void> setCaptionFontSize(double value) async {
     captionFontSize = value;
     await _prefs?.setDouble(_fontKey, value);
-    notifyListeners();
+    update();
   }
 
   Future<void> setCaptionContrast(int value) async {
@@ -74,7 +83,7 @@ class SettingsService extends ChangeNotifier {
     if (next > 2) next = 2;
     captionContrast = next;
     await _prefs?.setInt(_contrastKey, captionContrast);
-    notifyListeners();
+    update();
   }
 
   Future<void> setCaptionOffsetMs(int value) async {
@@ -83,19 +92,27 @@ class SettingsService extends ChangeNotifier {
     if (steps > 2000) steps = 2000;
     captionOffsetMs = steps;
     await _prefs?.setInt(_offsetKey, captionOffsetMs);
-    notifyListeners();
+    update();
   }
 
   Future<void> setCaptionLanguage(String value) async {
     captionLanguage = value.trim().isEmpty ? 'en' : value.trim();
     await _prefs?.setString(_captionKey, captionLanguage);
-    notifyListeners();
+    update();
   }
 
   Future<void> setBackgroundAudio(bool value) async {
     backgroundAudio = value;
     await _prefs?.setBool(_audioKey, value);
-    notifyListeners();
+    update();
+  }
+
+  Future<void> setAppLanguage(String value) async {
+    final next = L10n.normalize(value);
+    if (next.isEmpty) return;
+    appLanguage = next;
+    await _prefs?.setString(_languageKey, next);
+    update();
   }
 
   Future<void> setDownloadDirectory(String? value) async {
@@ -105,7 +122,7 @@ class SettingsService extends ChangeNotifier {
     } else {
       await _prefs?.setString(_directoryKey, value);
     }
-    notifyListeners();
+    update();
   }
 
   PlaybackPreference _readPlayback(SharedPreferences? prefs) {
@@ -137,4 +154,5 @@ class SettingsService extends ChangeNotifier {
   static const _fontKey = 'caption_font_size';
   static const _contrastKey = 'caption_contrast';
   static const _offsetKey = 'caption_offset_ms';
+  static const _languageKey = 'app_language';
 }

@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_nav.dart';
 import '../../core/app_scope.dart';
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
+import '../../core/getx.dart';
 import '../../services/innertube_api_service.dart';
 import '../../services/media_session_controller.dart';
 import '../playback.dart';
@@ -20,6 +23,22 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
   VideoRating _rating = VideoRating.none;
   var _busy = false;
   String? _trackedId;
+  MediaSessionController? _session;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final media = YStreamScope.of(context).media;
+    if (identical(_session, media)) return;
+    _session = media;
+    media.attachSurface();
+  }
+
+  @override
+  void dispose() {
+    _session?.detachSurface();
+    super.dispose();
+  }
 
   Future<void> _like(MediaSessionController media) async {
     if (_busy) return;
@@ -29,15 +48,11 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
     if (!services.auth.isSignedIn) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Sign in to like this track.'),
+          content: Text(context.tr('signInLike')),
           action: SnackBarAction(
-            label: 'Sign in',
+            label: context.tr('signIn'),
             onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const AuthWebViewScreen(),
-                ),
-              );
+              AppNav.to(const AuthWebViewScreen());
             },
           ),
         ),
@@ -73,7 +88,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
     if (playback == null) return;
     if (media.playingLocalFile) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('This audio is already on the device.')),
+        SnackBar(content: Text(context.tr('audioAlreadySaved'))),
       );
       return;
     }
@@ -86,7 +101,9 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
       if (!started || !mounted) return;
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Audio download started')));
+      ).showSnackBar(
+        SnackBar(content: Text(context.tr('audioDownloadStarted'))),
+      );
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -99,7 +116,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
     if (!media.hasVideoSource) return;
     await media.setPresentation(audioOnly: false);
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(playbackRoute(false));
+    AppNav.replacePlayback(playbackPage(false));
   }
 
   Future<void> _speed(MediaSessionController media) async {
@@ -112,7 +129,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
         child: ListView(
           shrinkWrap: true,
           children: [
-            const ListTile(title: Text('Playback speed')),
+            ListTile(title: Text(context.tr('playbackSpeed'))),
             for (final rate in rates)
               ListTile(
                 title: Text('${rate}x'),
@@ -138,9 +155,9 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
         child: ListView(
           shrinkWrap: true,
           children: [
-            const ListTile(title: Text('Sleep timer')),
+            ListTile(title: Text(context.tr('sleepTimer'))),
             ListTile(
-              title: const Text('Off'),
+              title: Text(context.tr('off')),
               trailing: media.sleepLabel == null
                   ? const Icon(Icons.check_rounded, color: AppColors.cyan)
                   : null,
@@ -152,7 +169,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                 onTap: () => Navigator.pop(context, Duration(minutes: minutes)),
               ),
             ListTile(
-              title: const Text('End of track'),
+              title: Text(context.tr('endOfTrack')),
               trailing: media.sleepAtEnd
                   ? const Icon(Icons.check_rounded, color: AppColors.cyan)
                   : null,
@@ -180,29 +197,28 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         leading: IconButton(
-          tooltip: 'Minimize',
-          onPressed: () => Navigator.of(context).maybePop(),
+          tooltip: context.tr('minimize'),
+          onPressed: AppNav.back,
           icon: const Icon(Icons.keyboard_arrow_down_rounded),
         ),
-        title: const Text(
-          'Listening',
-          style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
+        title: Text(
+          context.tr('listening'),
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 14),
         ),
         centerTitle: true,
         actions: [
           IconButton(
-            tooltip: 'Queue',
+            tooltip: context.tr('queue'),
             onPressed: () => _showQueue(media),
             icon: const Icon(Icons.queue_music_rounded),
           ),
         ],
       ),
-      body: ListenableBuilder(
-        listenable: media,
-        builder: (context, _) {
+      body: GetBuilder<MediaSessionController>(
+        builder: (media) {
           final video = media.current?.video;
           if (video == null) {
-            return const Center(child: Text('Nothing is playing'));
+            return Center(child: Text(context.tr('nothingPlaying')));
           }
           if (video.id != _trackedId) {
             _trackedId = video.id;
@@ -210,8 +226,8 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
           }
           final glow = _ambient(video.id.isEmpty ? video.title : video.id);
           final sleep = media.sleepAtEnd
-              ? 'End of track'
-              : (media.sleepLabel ?? 'Sleep');
+              ? context.tr('endOfTrack')
+              : (media.sleepLabel ?? context.tr('sleep'));
           return Padding(
             padding: const EdgeInsets.fromLTRB(28, 8, 28, 20),
             child: Column(
@@ -274,7 +290,9 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     IconButton(
-                      tooltip: _rating == VideoRating.liked ? 'Unlike' : 'Like',
+                      tooltip: _rating == VideoRating.liked
+                          ? context.tr('unlike')
+                          : context.tr('like'),
                       onPressed: _busy ? null : () => _like(media),
                       icon: Icon(
                         _rating == VideoRating.liked
@@ -286,7 +304,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                           : AppColors.textSecondary,
                     ),
                     IconButton(
-                      tooltip: 'Download audio',
+                      tooltip: context.tr('downloadAudioTip'),
                       onPressed: () => _download(media),
                       icon: const Icon(Icons.download_rounded),
                       color: AppColors.textSecondary,
@@ -299,7 +317,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     IconButton(
-                      tooltip: 'Previous',
+                      tooltip: context.tr('previous'),
                       iconSize: 36,
                       onPressed: media.skipPrevious,
                       icon: const Icon(Icons.skip_previous_rounded),
@@ -310,7 +328,9 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                       builder: (context, snapshot) {
                         final playing = snapshot.data ?? false;
                         return IconButton(
-                          tooltip: playing ? 'Pause' : 'Play',
+                          tooltip: playing
+                              ? context.tr('pause')
+                              : context.tr('play'),
                           iconSize: 72,
                           onPressed: media.toggle,
                           icon: Icon(
@@ -323,7 +343,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                       },
                     ),
                     IconButton(
-                      tooltip: 'Next',
+                      tooltip: context.tr('next'),
                       iconSize: 36,
                       onPressed: media.skipNext,
                       icon: const Icon(Icons.skip_next_rounded),
@@ -334,7 +354,9 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
                     IconButton(
-                      tooltip: media.shuffle ? 'Shuffle on' : 'Shuffle',
+                      tooltip: media.shuffle
+                          ? context.tr('shuffleOn')
+                          : context.tr('shuffle'),
                       onPressed: media.toggleShuffle,
                       icon: const Icon(Icons.shuffle_rounded),
                       color: media.shuffle
@@ -369,7 +391,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                     child: OutlinedButton.icon(
                       onPressed: () => _watchVideo(media),
                       icon: const Icon(Icons.videocam_rounded),
-                      label: const Text('Watch video'),
+                      label: Text(context.tr('watchVideo')),
                     ),
                   ),
               ],
@@ -443,9 +465,8 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
         final height = MediaQuery.sizeOf(context).height * 0.62;
         return SizedBox(
           height: height,
-          child: ListenableBuilder(
-            listenable: media,
-            builder: (context, _) {
+          child: GetBuilder<MediaSessionController>(
+            builder: (media) {
               final items = media.queue;
               return Column(
                 children: [
@@ -453,10 +474,10 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                     padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                     child: Row(
                       children: [
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            'Queue',
-                            style: TextStyle(
+                            context.tr('queue'),
+                            style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w700,
                             ),
@@ -473,10 +494,12 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
                   ),
                   Expanded(
                     child: items.isEmpty
-                        ? const Center(
+                        ? Center(
                             child: Text(
-                              'No tracks in this queue.',
-                              style: TextStyle(color: AppColors.textSecondary),
+                              context.tr('noQueue'),
+                              style: const TextStyle(
+                                color: AppColors.textSecondary,
+                              ),
                             ),
                           )
                         : ReorderableListView.builder(
@@ -566,9 +589,9 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
 
   String _repeatTip(PlaybackRepeat mode) {
     return switch (mode) {
-      PlaybackRepeat.off => 'Repeat',
-      PlaybackRepeat.all => 'Repeat queue',
-      PlaybackRepeat.one => 'Repeat track',
+      PlaybackRepeat.off => context.tr('repeat'),
+      PlaybackRepeat.all => context.tr('repeatQueue'),
+      PlaybackRepeat.one => context.tr('repeatTrack'),
     };
   }
 }

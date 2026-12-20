@@ -12,6 +12,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../core/constants.dart';
 import '../core/crypto_utils.dart';
+import '../core/getx.dart';
 import '../models/download_task_model.dart';
 import 'browse_cache.dart';
 import 'settings_service.dart';
@@ -31,7 +32,7 @@ class _DownloadStop implements Exception {
   final bool paused;
 }
 
-class DownloadService extends ChangeNotifier {
+class DownloadService extends GetxController {
   DownloadService(this._settings, this._cache);
 
   final SettingsService _settings;
@@ -78,7 +79,7 @@ class DownloadService extends ChangeNotifier {
     _order.insert(0, id);
     _tasks[id] = task;
     _jobs[id] = _SavedJob(playback, audioOnly);
-    notifyListeners();
+    update();
     unawaited(_run(id, playback, audioOnly: audioOnly));
   }
 
@@ -145,16 +146,77 @@ class DownloadService extends ChangeNotifier {
       final saved = await _cache.readDownloads();
       for (final task in saved) {
         if (_tasks.containsKey(task.id)) continue;
-        final path = task.outputPath;
-        if (path == null || !File(path).existsSync()) continue;
-        _order.add(task.id);
-        _tasks[task.id] = task;
+        final restored = _restored(task);
+        if (restored == null) continue;
+        _order.add(restored.id);
+        _tasks[restored.id] = restored;
       }
-      if (saved.isNotEmpty) notifyListeners();
+      await _scanSavedFiles();
+      update();
+      await _rememberTasks();
       await cleanOrphanedParts();
     } catch (error) {
       debugPrint('Download restore skipped: $error');
     }
+  }
+
+  DownloadTaskModel? _restored(DownloadTaskModel task) {
+    final path = task.outputPath;
+    if (task.status == DownloadStatus.completed) {
+      if (path == null || !File(path).existsSync()) return null;
+      return task;
+    }
+    if (task.status == DownloadStatus.canceled) return null;
+    if (task.status == DownloadStatus.failed ||
+        task.status == DownloadStatus.paused) {
+      return task;
+    }
+    return task.copyWith(
+      status: DownloadStatus.failed,
+      error: 'Download interrupted',
+      speedBytesPerSecond: 0,
+    );
+  }
+
+  Future<void> _scanSavedFiles() async {
+    final root = await _directory();
+    if (!await root.exists()) return;
+    final known = <String>{
+      for (final task in _tasks.values)
+        if (task.outputPath != null) task.outputPath!,
+    };
+    await for (final entity in root.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final path = entity.path;
+      if (known.contains(path) || !_savedMedia(path)) continue;
+      final name = entity.uri.pathSegments.isEmpty
+          ? 'Download'
+          : entity.uri.pathSegments.last;
+      final dot = name.lastIndexOf('.');
+      final title = dot <= 0 ? name : name.substring(0, dot);
+      final id = 'file-${path.hashCode.toRadixString(16)}';
+      if (_tasks.containsKey(id)) continue;
+      _order.add(id);
+      _tasks[id] = DownloadTaskModel(
+        id: id,
+        videoId: id,
+        title: title,
+        author: '',
+        status: DownloadStatus.completed,
+        progress: 1,
+        outputPath: path,
+      );
+      known.add(path);
+    }
+  }
+
+  bool _savedMedia(String path) {
+    final lower = path.toLowerCase();
+    if (AppFormat.isLocalAudioPath(lower)) return true;
+    return lower.endsWith('.mp4') ||
+        lower.endsWith('.webm') ||
+        lower.endsWith('.mkv') ||
+        lower.endsWith('.mov');
   }
 
   Future<void> cleanOrphanedParts() async {
@@ -188,8 +250,8 @@ class DownloadService extends ChangeNotifier {
     _speeds.remove(id);
     final path = task.outputPath;
     if (path != null) await _deleteQuietly(File(path));
-    notifyListeners();
-    unawaited(_rememberCompleted());
+    update();
+    unawaited(_rememberTasks());
   }
 
   Future<void> cancel(String id) async {
@@ -239,61 +301,26 @@ class DownloadService extends ChangeNotifier {
       final videoUrl = playback.downloadVideoUrl;
       if (videoUrl == null) throw StateError('Missing video stream');
 
-      if (playback.downloadAudioUrl != null &&
-          playback.downloadHeight >= 1080) {
+      if (playback.downloadAudioUrl != null) {
         await _saveHighRes(id, playback, root);
         return;
       }
 
-      if (playback.downloadAudioUrl == null) {
-        final output = _outputFile(
-          root,
-          playback.video.title,
-          playback.downloadVideoExtension,
-          id,
-        );
-        await _download(
-          id,
-          videoUrl,
-          output,
-          onProgress: (progress, received, total) {
-            _put(
-              _tasks[id]!.copyWith(
-                status: DownloadStatus.downloading,
-                progress: progress,
-                receivedBytes: received,
-                totalBytes: total,
-                speedBytesPerSecond: _noteSpeed(id, received),
-              ),
-            );
-          },
-        );
-        _put(
-          _tasks[id]!.copyWith(
-            status: DownloadStatus.completed,
-            progress: 1,
-            outputPath: output.path,
-          ),
-          force: true,
-        );
-        return;
-      }
-
-      final videoPart = File(
-        '${work.path}${Platform.pathSeparator}$id.${playback.downloadVideoExtension}',
-      );
-      final audioPart = File(
-        '${work.path}${Platform.pathSeparator}$id.${playback.downloadAudioExtension}',
+      final output = _outputFile(
+        root,
+        playback.video.title,
+        playback.downloadVideoExtension,
+        id,
       );
       await _download(
         id,
         videoUrl,
-        videoPart,
+        output,
         onProgress: (progress, received, total) {
           _put(
             _tasks[id]!.copyWith(
               status: DownloadStatus.downloading,
-              progress: progress * 0.45,
+              progress: progress,
               receivedBytes: received,
               totalBytes: total,
               speedBytesPerSecond: _noteSpeed(id, received),
@@ -301,39 +328,6 @@ class DownloadService extends ChangeNotifier {
           );
         },
       );
-      _throwIfStopped(id);
-      await _download(
-        id,
-        playback.downloadAudioUrl!,
-        audioPart,
-        onProgress: (progress, received, total) {
-          _put(
-            _tasks[id]!.copyWith(
-              status: DownloadStatus.downloading,
-              progress: 0.45 + progress * 0.45,
-              receivedBytes: received,
-              totalBytes: total,
-              speedBytesPerSecond: _noteSpeed(id, received),
-            ),
-          );
-        },
-      );
-      _throwIfStopped(id);
-      final extension = _muxExtension(
-        playback.downloadVideoExtension,
-        playback.downloadAudioExtension,
-      );
-      final output = _outputFile(root, playback.video.title, extension, id);
-      await _mux(
-        id: id,
-        videoPath: videoPart.path,
-        audioPath: audioPart.path,
-        outputPath: output.path,
-        extension: extension,
-        duration: playback.video.duration,
-      );
-      await _deleteQuietly(videoPart);
-      await _deleteQuietly(audioPart);
       _put(
         _tasks[id]!.copyWith(
           status: DownloadStatus.completed,
@@ -382,9 +376,10 @@ class DownloadService extends ChangeNotifier {
     final audioPart = File(
       '${work.path}${Platform.pathSeparator}$id.${playback.downloadAudioExtension}',
     );
-    final outputExtension = playback.downloadVideoExtension == 'mp4'
-        ? 'mp4'
-        : 'mkv';
+    final outputExtension = _muxExtension(
+      playback.downloadVideoExtension,
+      playback.downloadAudioExtension,
+    );
     final output = _outputFile(root, playback.video.title, outputExtension, id);
     var videoReceived = 0;
     var videoTotal = 0;
@@ -431,11 +426,12 @@ class DownloadService extends ChangeNotifier {
         ),
       ]);
       _throwIfStopped(id);
-      await _muxCopy(
+      await _mux(
         id: id,
         videoPath: videoPart.path,
         audioPath: audioPart.path,
         outputPath: output.path,
+        extension: outputExtension,
         duration: playback.video.duration,
       );
       _put(
@@ -618,6 +614,8 @@ class DownloadService extends ChangeNotifier {
     }
   }
 
+  static const _chunkBytes = 10 * 1024 * 1024;
+
   Future<void> _download(
     String id,
     Uri url,
@@ -629,37 +627,80 @@ class DownloadService extends ChangeNotifier {
     _clients.putIfAbsent(id, () => []).add(client);
     IOSink? sink;
     try {
-      var existing = await file.exists() ? await file.length() : 0;
-      var response = await _openDownload(client, url, existing);
-      if (response == null && existing > 0) {
-        await file.delete();
-        existing = 0;
-        response = await _openDownload(client, url, 0);
-      }
-      if (response == null) {
-        throw const HttpException('Download failed (403)');
-      }
-      if (response.statusCode == 416 && existing > 0) {
-        onProgress(1, existing, existing);
-        return;
-      }
-      final append = response.statusCode == 206 && existing > 0;
-      final extra = response.contentLength ?? 0;
-      final total = append ? existing + extra : extra;
-      sink = file.openWrite(mode: append ? FileMode.append : FileMode.write);
-      var received = append ? existing : 0;
-      await for (final chunk in response.stream) {
+      final ranged = _supportsRanges(url);
+      var offset = await file.exists() ? await file.length() : 0;
+      var total = 0;
+      var guard = 0;
+      while (guard++ < 20000) {
         _throwIfStopped(id);
-        sink.add(chunk);
-        received += chunk.length;
-        final progress = total <= 0
-            ? 0.0
-            : (received / total).clamp(0, 1).toDouble();
-        onProgress(progress, received, total);
+        final end = ranged ? offset + _chunkBytes - 1 : null;
+        var response = await _openDownload(
+          client,
+          url,
+          offset,
+          end: ranged ? end : null,
+        );
+        if (response == null && offset > 0) {
+          if (await file.exists()) await file.delete();
+          offset = 0;
+          response = await _openDownload(
+            client,
+            url,
+            0,
+            end: ranged ? _chunkBytes - 1 : null,
+          );
+        }
+        if (response == null) {
+          throw const HttpException('Download failed (403)');
+        }
+        if (response.statusCode == 416 && offset > 0) {
+          onProgress(1, offset, offset);
+          return;
+        }
+        final rangeTotal = _contentRangeTotal(response.headers['content-range']);
+        final partial = response.statusCode == 206;
+        if (!partial && offset > 0) {
+          await response.stream.drain<void>();
+          if (await file.exists()) await file.delete();
+          offset = 0;
+          continue;
+        }
+        sink ??= file.openWrite(
+          mode: offset > 0 ? FileMode.append : FileMode.write,
+        );
+        final before = offset;
+        await for (final chunk in response.stream) {
+          _throwIfStopped(id);
+          sink.add(chunk);
+          offset += chunk.length;
+          final known = rangeTotal ??
+              (response.contentLength == null
+                  ? 0
+                  : (partial ? before : 0) + response.contentLength!);
+          if (known > total) total = known;
+          final progress = total <= 0
+              ? 0.0
+              : (offset / total).clamp(0, 1).toDouble();
+          onProgress(progress, offset, total);
+        }
+        if (!ranged || !partial) break;
+        if (rangeTotal != null && offset >= rangeTotal) break;
+        if (offset == before) {
+          throw const HttpException('Download stalled');
+        }
+        final chunkLength = response.contentLength;
+        if (rangeTotal == null &&
+            chunkLength != null &&
+            chunkLength < _chunkBytes) {
+          break;
+        }
+        if (rangeTotal == null && chunkLength == null) break;
       }
-      await sink.flush();
-      await sink.close();
+      await sink?.flush();
+      await sink?.close();
       sink = null;
+      if (total <= 0) total = offset;
+      onProgress(1, offset, total);
     } finally {
       _clients[id]?.remove(client);
       client.close();
@@ -667,18 +708,18 @@ class DownloadService extends ChangeNotifier {
     }
   }
 
-  Future<void> _muxCopy({
-    required String id,
-    required String videoPath,
-    required String audioPath,
-    required String outputPath,
-    required Duration? duration,
-  }) {
-    return _runFfmpeg(
-      id: id,
-      duration: duration,
-      args: ['-y', '-i', videoPath, '-i', audioPath, '-c', 'copy', outputPath],
-    );
+  bool _supportsRanges(Uri url) {
+    final value = url.toString().toLowerCase();
+    return !value.contains('.m3u8') && !value.contains('mpegurl');
+  }
+
+  int? _contentRangeTotal(String? header) {
+    if (header == null) return null;
+    final slash = header.lastIndexOf('/');
+    if (slash < 0 || slash == header.length - 1) return null;
+    final raw = header.substring(slash + 1).trim();
+    if (raw == '*') return null;
+    return int.tryParse(raw);
   }
 
   Future<void> _mux({
@@ -752,28 +793,37 @@ class DownloadService extends ChangeNotifier {
   Future<http.StreamedResponse?> _openDownload(
     http.Client client,
     Uri url,
-    int existing,
-  ) async {
+    int existing, {
+    int? end,
+  }) async {
     const profiles = <Map<String, String>>[
       {
         'User-Agent':
             'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
         'Accept': '*/*',
+        'Accept-Encoding': 'identity',
       },
       {
         'User-Agent':
             'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
         'Accept': '*/*',
+        'Accept-Encoding': 'identity',
       },
       {
         'User-Agent': AppConstants.webUserAgent,
         'Referer': '${AppConstants.youtubeOrigin}/',
         'Accept': '*/*',
+        'Accept-Encoding': 'identity',
       },
     ];
+    final target = _rangeUrl(url, existing, end);
     for (final headers in profiles) {
-      final request = http.Request('GET', url)..headers.addAll(headers);
-      if (existing > 0) request.headers['Range'] = 'bytes=$existing-';
+      final request = http.Request('GET', target)..headers.addAll(headers);
+      if (end != null) {
+        request.headers['Range'] = 'bytes=$existing-$end';
+      } else if (existing > 0) {
+        request.headers['Range'] = 'bytes=$existing-';
+      }
       final response = await client.send(request);
       if (response.statusCode < 400 || response.statusCode == 416) {
         return response;
@@ -781,6 +831,13 @@ class DownloadService extends ChangeNotifier {
       await response.stream.drain<void>();
     }
     return null;
+  }
+
+  Uri _rangeUrl(Uri url, int start, int? end) {
+    if (end == null || !url.host.contains('googlevideo.com')) return url;
+    final params = Map<String, String>.from(url.queryParameters);
+    params['range'] = '$start-$end';
+    return url.replace(queryParameters: params);
   }
 
   Future<void> _prepareAccess() async {
@@ -874,12 +931,8 @@ class DownloadService extends ChangeNotifier {
     return _canPause(task.status) || task.status == DownloadStatus.paused;
   }
 
-  Future<void> _rememberCompleted() async {
-    final done = [
-      for (final task in tasks)
-        if (task.status == DownloadStatus.completed) task,
-    ];
-    await _cache.writeDownloads(done);
+  Future<void> _rememberTasks() async {
+    await _cache.writeDownloads(tasks);
   }
 
   Future<void> _pulse() async {
@@ -897,8 +950,8 @@ class DownloadService extends ChangeNotifier {
     if (finished) {
       _jobs.remove(task.id);
       unawaited(_pulse());
-      unawaited(_rememberCompleted());
     }
+    if (previous?.status != task.status) unawaited(_rememberTasks());
     final now = DateTime.now();
     final quiet =
         !force &&
@@ -906,7 +959,7 @@ class DownloadService extends ChangeNotifier {
         now.difference(_lastNotify) < const Duration(milliseconds: 120);
     if (quiet) return;
     _lastNotify = now;
-    notifyListeners();
+    update();
     unawaited(
       _systemNotify(task, force: finished || previous?.status != task.status),
     );
@@ -935,56 +988,6 @@ class DownloadService extends ChangeNotifier {
           });
     } catch (error) {
       debugPrint('Download notification skipped: $error');
-    }
-  }
-
-  Future<void> _runFfmpeg({
-    required String id,
-    required List<String> args,
-    required Duration? duration,
-  }) async {
-    _put(
-      _tasks[id]!.copyWith(status: DownloadStatus.muxing, progress: 0.9),
-      force: true,
-    );
-    final done = Completer<void>();
-    final session = await FFmpegKit.executeWithArgumentsAsync(
-      args,
-      (session) async {
-        final code = await session.getReturnCode();
-        if (!done.isCompleted) {
-          if (ReturnCode.isSuccess(code)) {
-            done.complete();
-          } else if (_canceled.contains(id)) {
-            done.completeError(StateError('Download canceled'));
-          } else {
-            done.completeError(
-              StateError('FFmpeg failed (${code?.getValue() ?? 'unknown'})'),
-            );
-          }
-        }
-      },
-      null,
-      (Statistics stats) {
-        final length = duration?.inMilliseconds ?? 0;
-        if (length <= 0) return;
-        final ratio = (stats.getTime() / length).clamp(0, 1).toDouble();
-        final task = _tasks[id];
-        if (task == null) return;
-        _put(
-          task.copyWith(
-            status: DownloadStatus.muxing,
-            progress: 0.9 + ratio * 0.1,
-          ),
-        );
-      },
-    );
-    final sessionId = session.getSessionId();
-    if (sessionId != null) _sessions[id] = sessionId;
-    try {
-      await done.future;
-    } finally {
-      _sessions.remove(id);
     }
   }
 

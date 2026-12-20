@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_nav.dart';
 import '../../core/app_scope.dart';
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
+import '../../core/getx.dart';
 import '../../models/user_library_model.dart';
 import '../../models/video_model.dart';
 import '../../services/auth_service.dart';
@@ -103,16 +106,17 @@ class _AccountScreenState extends State<AccountScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final auth = YStreamScope.of(context).auth;
     return Column(
       children: [
-        const YStreamHeader(
-          title: Text('Account', style: TextStyle(fontWeight: FontWeight.w600)),
+        YStreamHeader(
+          title: Text(
+            context.tr('account'),
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
         ),
         Expanded(
-          child: ListenableBuilder(
-            listenable: auth,
-            builder: (context, _) {
+          child: GetBuilder<AuthService>(
+            builder: (auth) {
               final profile = auth.profile;
               final library = _library;
               return ListView(
@@ -122,56 +126,57 @@ class _AccountScreenState extends State<AccountScreen> {
                   if (!profile.signedIn)
                     YStreamEmpty(
                       icon: Icons.person_outline_rounded,
-                      title: 'You\'re browsing as a guest',
-                      message: 'Sign in to sync subscriptions, history, and playlists. The session stays encrypted on this device.',
-                      actionLabel: 'Sign in',
+                      title: context.tr('guestTitle'),
+                      message: context.tr('guestHint'),
+                      actionLabel: context.tr('signIn'),
                       onAction: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const AuthWebViewScreen(),
-                          ),
-                        );
+                        AppNav.to(const AuthWebViewScreen());
                       },
                     )
                   else ...[
                     const SizedBox(height: 22),
-                    const Text(
-                      'Subscriptions',
-                      style: TextStyle(fontWeight: FontWeight.w700),
+                    Text(
+                      context.tr('subscriptions'),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 10),
                     _subscriptions(library),
                     const SizedBox(height: 18),
                     _quickCard(
                       icon: Icons.history_rounded,
-                      title: 'History',
+                      title: context.tr('history'),
                       subtitle: library == null
-                          ? 'Loading'
-                          : '${library.history.length} videos',
+                          ? context.tr('loading')
+                          : context.tr('videosCount', {
+                              'count': '${library.history.length}',
+                            }),
                       onTap: () => _openHistory(library),
                     ),
                     _quickCard(
                       icon: Icons.watch_later_outlined,
-                      title: 'Watch Later',
-                      subtitle: library?.watchLater?.title ?? 'Playlist',
+                      title: context.tr('watchLater'),
+                      subtitle:
+                          library?.watchLater?.title ?? context.tr('playlist'),
                       onTap: () => _openPlaylist(
                         library?.watchLater?.id ?? 'WL',
-                        library?.watchLater?.title ?? 'Watch Later',
+                        library?.watchLater?.title ?? context.tr('watchLater'),
                       ),
                     ),
                     _quickCard(
                       icon: Icons.thumb_up_outlined,
-                      title: 'Liked Videos',
-                      subtitle: library?.likedVideos?.title ?? 'Playlist',
+                      title: context.tr('likedVideos'),
+                      subtitle:
+                          library?.likedVideos?.title ?? context.tr('playlist'),
                       onTap: () => _openPlaylist(
                         library?.likedVideos?.id ?? 'LL',
-                        library?.likedVideos?.title ?? 'Liked videos',
+                        library?.likedVideos?.title ??
+                            context.tr('likedVideos'),
                       ),
                     ),
                     const SizedBox(height: 16),
-                    const Text(
-                      'Playlists',
-                      style: TextStyle(fontWeight: FontWeight.w700),
+                    Text(
+                      context.tr('playlists'),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 8),
                     if (_loading)
@@ -187,9 +192,9 @@ class _AccountScreenState extends State<AccountScreen> {
                         style: const TextStyle(color: AppColors.textSecondary),
                       )
                     else if (library == null || library.playlists.isEmpty)
-                      const Text(
-                        'No playlists yet.',
-                        style: TextStyle(color: AppColors.textSecondary),
+                      Text(
+                        context.tr('noPlaylists'),
+                        style: const TextStyle(color: AppColors.textSecondary),
                       )
                     else
                       for (final playlist in library.playlists)
@@ -198,7 +203,9 @@ class _AccountScreenState extends State<AccountScreen> {
                           title: playlist.title,
                           subtitle: playlist.videoCount == null
                               ? playlist.author
-                              : '${playlist.videoCount} videos',
+                              : context.tr('videosCount', {
+                                  'count': '${playlist.videoCount}',
+                                }),
                           onTap: () =>
                               _openPlaylist(playlist.id, playlist.title),
                         ),
@@ -244,7 +251,7 @@ class _AccountScreenState extends State<AccountScreen> {
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 Text(
-                  signedIn ? profile.subtitle : 'Not signed in',
+                  signedIn ? profile.subtitle : context.tr('notSignedIn'),
                   style: const TextStyle(color: AppColors.textSecondary),
                 ),
               ],
@@ -264,9 +271,9 @@ class _AccountScreenState extends State<AccountScreen> {
       );
     }
     if (channels.isEmpty) {
-      return const Text(
-        'No subscriptions yet.',
-        style: TextStyle(color: AppColors.textSecondary),
+      return Text(
+        context.tr('noSubscriptions'),
+        style: const TextStyle(color: AppColors.textSecondary),
       );
     }
     return SizedBox(
@@ -282,13 +289,8 @@ class _AccountScreenState extends State<AccountScreen> {
               : channel.title.trim().substring(0, 1).toUpperCase();
           return InkWell(
             onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => ChannelScreen(
-                    channelId: channel.id,
-                    title: channel.title,
-                  ),
-                ),
+              AppNav.to(
+                ChannelScreen(channelId: channel.id, title: channel.title),
               );
             },
             child: SizedBox(
@@ -362,23 +364,17 @@ class _AccountScreenState extends State<AccountScreen> {
 
   void _openPlaylist(String id, String title) {
     if (id.isEmpty) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PlaylistScreen(playlistId: id, title: title),
-      ),
-    );
+    AppNav.to(PlaylistScreen(playlistId: id, title: title));
   }
 
   void _openHistory(UserLibrary? library) {
     final videos = library?.history ?? const <VideoModel>[];
     if (videos.isEmpty) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('No history yet.')));
+          .showSnackBar(SnackBar(content: Text(context.tr('noHistory'))));
       return;
     }
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => _HistoryScreen(videos: videos)),
-    );
+    AppNav.to(_HistoryScreen(videos: videos));
   }
 }
 
@@ -393,7 +389,7 @@ class _HistoryScreen extends StatelessWidget {
       backgroundColor: AppColors.background,
       appBar: AppBar(
         backgroundColor: AppColors.background,
-        title: const Text('History'),
+        title: Text(context.tr('history')),
       ),
       body: ListView.builder(
         padding: const EdgeInsets.only(top: 8, bottom: 24),

@@ -1,7 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../controllers/network_controller.dart';
+import '../../core/app_nav.dart';
 import '../../core/app_scope.dart';
 import '../../core/constants.dart';
+import '../../core/getx.dart';
+import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../models/feed_chip_model.dart';
 import '../../services/auth_service.dart';
@@ -14,6 +18,7 @@ import '../widgets/video_card.dart';
 import 'account_screen.dart';
 import 'auth_webview_screen.dart';
 import 'channel_screen.dart';
+import 'local_music_screen.dart';
 import 'main_navigation_scaffold.dart';
 import 'search_screen.dart';
 import 'shorts_screen.dart';
@@ -30,6 +35,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final List<ShortVideoModel> _shorts = [];
   final ScrollController _scroll = ScrollController();
   List<FeedChipModel> _chips = AppCatalog.feedChips;
+  var _chipsFromAccount = false;
+  String? _language;
   String _chip = 'all';
   String? _continuation;
   List<String> _historyLeft = const <String>[];
@@ -39,6 +46,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _error;
   bool? _signedIn;
   AuthService? _auth;
+  Worker? _networkWorker;
   int _loadTicket = 0;
   static const _historyToken = 'ystream.history';
 
@@ -49,19 +57,84 @@ class _HomeScreenState extends State<HomeScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _load();
     });
+    _networkWorker = ever<bool>(Get.find<NetworkController>().online, (online) {
+      if (!mounted) return;
+      if (online) {
+        _load();
+      } else {
+        setState(() {
+          _loading = false;
+          _prompt = false;
+          _error = context.tr('noInternetDot');
+        });
+      }
+    });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final auth = YStreamScope.of(context).auth;
-    if (identical(_auth, auth)) return;
-    _auth?.removeListener(_onAuth);
-    _auth = auth..addListener(_onAuth);
+    if (!identical(_auth, auth)) {
+      _auth?.removeListener(_onAuth);
+      _auth = auth..addListener(_onAuth);
+    }
+    final language = YStreamScope.of(context).settings.languageCode;
+    if (_language == language) return;
+    final previous = _language;
+    _language = language;
+    final signedIn = YStreamScope.of(context).auth.isSignedIn;
+    if (signedIn) {
+      if (!_chipsFromAccount) _chips = [_accountAllChip(context)];
+    } else if (!_chipsFromAccount) {
+      _chips = _catalogChips(context);
+    }
+    if (previous == null) return;
+    if (signedIn) {
+      _chip = 'all';
+      _chipsFromAccount = false;
+      _chips = [_accountAllChip(context)];
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _load();
+    });
+  }
+
+  FeedChipModel _accountAllChip(BuildContext context) {
+    return FeedChipModel(id: 'all', label: context.tr('chipAll'));
+  }
+
+  List<FeedChipModel> _catalogChips(BuildContext context) {
+    return [
+      FeedChipModel(id: 'all', label: context.tr('chipAll')),
+      FeedChipModel(
+        id: 'music',
+        label: context.tr('chipMusic'),
+        query: 'music',
+      ),
+      FeedChipModel(
+        id: 'live',
+        label: context.tr('chipLive'),
+        query: 'live',
+        live: true,
+      ),
+      FeedChipModel(
+        id: 'gaming',
+        label: context.tr('chipGaming'),
+        query: 'gaming',
+      ),
+      FeedChipModel(id: 'news', label: context.tr('chipNews'), query: 'news'),
+      FeedChipModel(
+        id: 'podcasts',
+        label: context.tr('chipPodcasts'),
+        query: 'podcasts',
+      ),
+    ];
   }
 
   @override
   void dispose() {
+    _networkWorker?.dispose();
     _auth?.removeListener(_onAuth);
     _scroll
       ..removeListener(_onScroll)
@@ -74,6 +147,9 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_signedIn == signedIn) return;
     _signedIn = signedIn;
     if (!mounted) return;
+    _chip = 'all';
+    _chipsFromAccount = false;
+    _chips = signedIn ? [_accountAllChip(context)] : _catalogChips(context);
     _load();
   }
 
@@ -93,6 +169,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _load() async {
     final ticket = ++_loadTicket;
+    final online = await Get.find<NetworkController>().checkConnection();
+    if (!mounted || ticket != _loadTicket) return;
+    if (!online) {
+      setState(() {
+        _loading = false;
+        _prompt = false;
+        _error = context.tr('noInternetDot');
+      });
+      return;
+    }
     final services = YStreamScope.of(context);
     final chip = _selectedChip();
     final signedIn = services.auth.isSignedIn;
@@ -136,7 +222,12 @@ class _HomeScreenState extends State<HomeScreen> {
       final result = await _fetch(services, chip);
       if (!mounted || ticket != _loadTicket) return;
       setState(() {
-        if (chip.id == 'all' && result.chips.isNotEmpty) _chips = result.chips;
+        if (signedIn && chip.id == 'all' && result.chips.isNotEmpty) {
+          _chips = result.chips;
+          _chipsFromAccount = true;
+        } else if (!signedIn && !_chipsFromAccount) {
+          _chips = _catalogChips(context);
+        }
         _videos
           ..clear()
           ..addAll(result.videos);
@@ -363,39 +454,26 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _openChannel(VideoModel video) {
     if (video.channelId.isEmpty) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) =>
-            ChannelScreen(channelId: video.channelId, title: video.author),
-      ),
+    AppNav.to(
+      ChannelScreen(channelId: video.channelId, title: video.author),
     );
   }
 
   void _openSearch() {
-    Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => const SearchScreen()))
-        .then((_) {
-          if (!mounted) return;
-          if (!YStreamScope.of(context).auth.isSignedIn) _load();
-        });
+    AppNav.to(const SearchScreen())?.then((_) {
+      if (!mounted) return;
+      if (!YStreamScope.of(context).auth.isSignedIn) _load();
+    });
   }
 
   void _openShorts({List<ShortVideoModel>? items, int index = 0}) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) =>
-            ShortsScreen(items: items ?? const [], initialIndex: index),
-      ),
-    );
+    AppNav.to(ShortsScreen(items: items ?? const [], initialIndex: index));
   }
 
   void _openProfile() {
     final auth = YStreamScope.of(context).auth;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) =>
-            auth.isSignedIn ? const AccountScreen() : const AuthWebViewScreen(),
-      ),
+    AppNav.to(
+      auth.isSignedIn ? const AccountScreen() : const AuthWebViewScreen(),
     );
   }
 
@@ -415,7 +493,7 @@ class _HomeScreenState extends State<HomeScreen> {
             backgroundColor: AppColors.background,
             surfaceTintColor: Colors.transparent,
             leading: IconButton(
-              tooltip: 'Menu',
+              tooltip: context.tr('menu'),
               onPressed: () => Scaffold.of(context).openDrawer(),
               icon: const Icon(Icons.menu_rounded),
             ),
@@ -434,22 +512,24 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: InkWell(
                     onTap: _openSearch,
                     borderRadius: BorderRadius.circular(12),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
                         horizontal: 14,
                         vertical: 10,
                       ),
                       child: Row(
                         children: [
-                          Icon(
+                          const Icon(
                             Icons.search_rounded,
                             color: AppColors.textMuted,
                             size: 20,
                           ),
-                          SizedBox(width: 10),
+                          const SizedBox(width: 10),
                           Text(
-                            'Search',
-                            style: TextStyle(color: AppColors.textSecondary),
+                            context.tr('search'),
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                            ),
                           ),
                         ],
                       ),
@@ -483,26 +563,30 @@ class _HomeScreenState extends State<HomeScreen> {
           else if (_error != null && _videos.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
-              child: YStreamEmpty(
-                icon: ystreamLooksOffline(_error!)
-                    ? Icons.wifi_off_rounded
-                    : Icons.error_outline_rounded,
-                title: ystreamLooksOffline(_error!)
-                    ? 'You\'re offline'
-                    : 'Couldn\'t load the feed',
-                message: _error!,
-                actionLabel: 'Try again',
-                onAction: _load,
-              ),
+              child: ystreamLooksOffline(_error!)
+                  ? _OfflineHome(
+                      onOpenSettings: () => Get.find<NetworkController>()
+                          .openInternetSettings(),
+                      onOpenLocalMusic: () =>
+                          AppNav.to(const LocalMusicScreen()),
+                      onRetry: _load,
+                    )
+                  : YStreamEmpty(
+                      icon: Icons.error_outline_rounded,
+                      title: context.tr('feedFailed'),
+                      message: _error!,
+                      actionLabel: context.tr('tryAgain'),
+                      onAction: _load,
+                    ),
             )
           else if (_videos.isEmpty && _shorts.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
               child: YStreamEmpty(
                 icon: Icons.movie_outlined,
-                title: 'Nothing here yet',
-                message: 'Pull to refresh, or try another filter.',
-                actionLabel: 'Refresh',
+                title: context.tr('nothingHere'),
+                message: context.tr('nothingHereHint'),
+                actionLabel: context.tr('refresh'),
                 onAction: _load,
               ),
             )
@@ -555,13 +639,108 @@ class _HistoryBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       child: Text(
-        'From your searches',
-        style: TextStyle(
+        context.tr('fromSearches'),
+        style: const TextStyle(
           color: AppColors.textSecondary,
           fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+class _OfflineHome extends StatelessWidget {
+  const _OfflineHome({
+    required this.onOpenSettings,
+    required this.onOpenLocalMusic,
+    required this.onRetry,
+  });
+
+  final VoidCallback onOpenSettings;
+  final VoidCallback onOpenLocalMusic;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(22, 28, 22, 22),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: AppColors.border),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x66FF2A3A),
+                blurRadius: 36,
+                spreadRadius: -18,
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: const Icon(
+                  Icons.wifi_off_rounded,
+                  color: AppColors.crimson,
+                  size: 32,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                context.tr('offline'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                context.tr('offlineBrowse'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 22),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.crimson,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size.fromHeight(46),
+                ),
+                onPressed: onOpenSettings,
+                child: Text(context.tr('openInternetSettings')),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.cyan,
+                  side: const BorderSide(color: AppColors.cyan),
+                  minimumSize: const Size.fromHeight(46),
+                ),
+                onPressed: onOpenLocalMusic,
+                child: Text(context.tr('openLocalMusic')),
+              ),
+              TextButton(
+                onPressed: onRetry,
+                child: Text(context.tr('tryAgain')),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -612,16 +791,16 @@ class _HomeWelcome extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 18),
-              const Text(
-                'Your home is waiting',
+              Text(
+                context.tr('homeWaiting'),
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 10),
-              const Text(
-                'Sign in to see videos chosen for you, or search once and this page will fill from what you look up.',
+              Text(
+                context.tr('homeWaitingHint'),
                 textAlign: TextAlign.center,
-                style: TextStyle(
+                style: const TextStyle(
                   color: AppColors.textSecondary,
                   height: 1.45,
                 ),
@@ -634,7 +813,7 @@ class _HomeWelcome extends StatelessWidget {
                   minimumSize: const Size.fromHeight(46),
                 ),
                 onPressed: onSignIn,
-                child: const Text('Sign in'),
+                child: Text(context.tr('signIn')),
               ),
               const SizedBox(height: 8),
               OutlinedButton(
@@ -644,7 +823,7 @@ class _HomeWelcome extends StatelessWidget {
                   minimumSize: const Size.fromHeight(46),
                 ),
                 onPressed: onSearch,
-                child: const Text('Search'),
+                child: Text(context.tr('search')),
               ),
             ],
           ),
@@ -676,12 +855,18 @@ class _ShortsShelf extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
             child: Row(
               children: [
-                const Text(
-                  'Shorts',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                Text(
+                  context.tr('shorts'),
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 const Spacer(),
-                TextButton(onPressed: onSeeAll, child: const Text('See all')),
+                TextButton(
+                  onPressed: onSeeAll,
+                  child: Text(context.tr('seeAll')),
+                ),
               ],
             ),
           ),
@@ -749,14 +934,14 @@ class _ProfileButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final auth = YStreamScope.of(context).auth;
-    return ListenableBuilder(
-      listenable: auth,
-      builder: (context, _) {
+    return GetBuilder<AuthService>(
+      builder: (auth) {
         final url = auth.profile.avatarUrl;
         final hasPhoto = auth.isSignedIn && url != null && url.isNotEmpty;
         return IconButton(
-          tooltip: auth.isSignedIn ? auth.profile.displayName : 'Sign in',
+          tooltip: auth.isSignedIn
+              ? auth.profile.displayName
+              : context.tr('signIn'),
           onPressed: onPressed,
           icon: CircleAvatar(
             radius: 14,

@@ -24,12 +24,16 @@ class InnertubePage {
     required this.shorts,
     this.continuation,
     this.title = '',
+    this.searchQuery,
   });
 
   final List<VideoModel> videos;
   final List<ShortVideoModel> shorts;
   final String? continuation;
   final String title;
+
+  /// When set, [continuation] belongs to search rather than browse.
+  final String? searchQuery;
 }
 
 class InnertubeSearchPage {
@@ -64,10 +68,15 @@ class HomeFeed {
 
 /// Signed requests against YouTube's web Innertube endpoints.
 class InnertubeApiService {
-  InnertubeApiService(this._session, {http.Client? client, this._youtube})
-    : _client = client ?? http.Client();
+  InnertubeApiService(
+    this._session, {
+    http.Client? client,
+    this._youtube,
+    this._language,
+  }) : _client = client ?? http.Client();
 
   final SessionSnapshot Function() _session;
+  final String Function()? _language;
   final http.Client _client;
   final YoutubeExplode? _youtube;
   UserProfileModel? _memoryProfile;
@@ -75,6 +84,7 @@ class InnertubeApiService {
   String _clientVersion = AppConstants.innertubeClientVersion;
   String? _visitorData;
   Future<void>? _versionLoad;
+  final Map<String, VideoModel> _cardStats = {};
   static const _guestPageToken = 'ystream.guest.next';
 
   Future<InnertubePage> home() async {
@@ -101,13 +111,18 @@ class InnertubeApiService {
         'params': ?params,
       });
       final page = _pageFrom(data);
-      final chips = _chipsFrom(data);
+      var chips = continuationToken == null && params == null
+          ? _chipsFrom(data)
+          : const <FeedChipModel>[];
+      if (chips.isEmpty && continuationToken == null && params == null) {
+        chips = await _accountChipsFromHomePage();
+      }
       if (page.videos.isEmpty && continuationToken == null && params == null) {
         final guest = await _guestHome();
         return HomeFeed(
           videos: guest.videos,
           shorts: page.shorts,
-          chips: chips.isEmpty ? guest.chips : chips,
+          chips: chips,
           continuation: guest.continuation,
         );
       }
@@ -120,7 +135,14 @@ class InnertubeApiService {
     } catch (error) {
       debugPrint('Home feed unavailable: $error');
       if (continuationToken != null || params != null) rethrow;
-      return _guestHome();
+      final chips = await _accountChipsFromHomePage();
+      final guest = await _guestHome();
+      return HomeFeed(
+        videos: guest.videos,
+        shorts: guest.shorts,
+        chips: chips,
+        continuation: guest.continuation,
+      );
     }
   }
 
@@ -280,19 +302,58 @@ class InnertubeApiService {
     return library;
   }
 
-  Future<InnertubePage> shortsFeed() async {
-    try {
-      final page = await browse(browseId: 'FEshorts');
-      if (page.shorts.isNotEmpty || page.videos.isNotEmpty) return page;
-    } catch (error) {
-      debugPrint('Shorts feed skipped: $error');
+  Future<InnertubePage> shortsFeed({String? continuation}) async {
+    const queries = ['#shorts', 'shorts'];
+    if (continuation != null && continuation.isNotEmpty) {
+      for (final query in queries) {
+        try {
+          final page = await _shortsFromSearch(query, continuation: continuation);
+          if (page != null) return page;
+        } catch (error) {
+          debugPrint('Shorts page skipped: $error');
+        }
+      }
     }
-    final found = await search(query: '#shorts');
+    for (final query in queries) {
+      try {
+        final page = await _shortsFromSearch(query);
+        if (page != null) return page;
+      } catch (error) {
+        debugPrint('Shorts search skipped: $error');
+      }
+    }
+    final exploded = await _explodeShorts();
+    return InnertubePage(videos: const [], shorts: exploded);
+  }
+
+  Future<InnertubePage?> _shortsFromSearch(
+    String query, {
+    String? continuation,
+  }) async {
+    final found = await search(query: query, continuation: continuation);
     final videos = found.shorts.isNotEmpty ? found.shorts : found.videos;
+    if (videos.isEmpty) return null;
     return InnertubePage(
       videos: const [],
       shorts: [for (final video in videos) ShortVideoModel.fromVideo(video)],
+      continuation: found.continuation,
+      searchQuery: query,
     );
+  }
+
+  Future<List<ShortVideoModel>> _explodeShorts() async {
+    final youtube = _youtube;
+    if (youtube == null) return const [];
+    try {
+      final results = await youtube.search.search('#shorts');
+      return [
+        for (final video in results.take(24))
+          ShortVideoModel.fromVideo(mapVideo(video)),
+      ];
+    } catch (error) {
+      debugPrint('Shorts lookup skipped: $error');
+      return const [];
+    }
   }
 
   Future<InnertubeSearchPage> search({
@@ -319,6 +380,82 @@ class InnertubeApiService {
     return _pageFrom(data);
   }
 
+  Future<VideoModel> cardStats(VideoModel video) async {
+    final cached = _cardStats[video.id];
+    if (cached != null) return cached;
+    var likes = video.likeCount;
+    var comments = video.commentCount;
+    var duration = video.duration;
+    try {
+      final data = await _post('next', {'videoId': video.id});
+      likes ??= _buttonCount(data, const [
+        'likeButtonViewModel',
+        'segmentedLikeDislikeButtonViewModel',
+      ]);
+      likes ??= _labeledCount(data, const ['like', "j'aime", 'jaime']);
+      comments ??= _commentCountFrom(data);
+      comments ??= _labeledCount(data, const ['comment']);
+      duration ??= _durationOf(data);
+    } catch (error) {
+      debugPrint('Card stats skipped: $error');
+    }
+    final filled = VideoModel(
+      id: video.id,
+      title: video.title,
+      author: video.author,
+      channelId: video.channelId,
+      description: video.description,
+      thumbnailUrl: video.thumbnailUrl,
+      channelAvatarUrl: video.channelAvatarUrl,
+      duration: duration,
+      viewCount: video.viewCount,
+      likeCount: likes,
+      commentCount: comments,
+      uploadDate: video.uploadDate,
+      publishedLabel: video.publishedLabel,
+      isLive: video.isLive,
+      tags: video.tags,
+      dislikeCount: video.dislikeCount,
+      localPath: video.localPath,
+    );
+    _cardStats[video.id] = filled;
+    return filled;
+  }
+
+  int? _buttonCount(Map<String, dynamic> data, List<String> keys) {
+    for (final key in keys) {
+      final node = _findNamed(data, key);
+      if (node == null) continue;
+      final text =
+          _text(node['title']) ??
+          _text(node['likeCount']) ??
+          _text(node['defaultText']);
+      if (text == null) continue;
+      final count = AppFormat.parseCompact(text);
+      if (count > 0 || text.trim() == '0') return count;
+    }
+    return null;
+  }
+
+  int? _commentCountFrom(Map<String, dynamic> data) {
+    for (final key in const [
+      'commentsEntryPointHeaderRenderer',
+      'commentsHeaderRenderer',
+    ]) {
+      final node = _findNamed(data, key);
+      if (node == null) continue;
+      final text =
+          _text(node['commentCount']) ??
+          _text(node['commentsCount']) ??
+          _text(node['countText']) ??
+          _text(node['contextualInfo']);
+      if (text == null) continue;
+      final count = AppFormat.parseCompact(text);
+      if (count > 0 || text.contains('0')) return count;
+    }
+    return null;
+  }
+
   Future<List<CommentModel>> comments(String videoId) async {
     var data = await _post('next', {'videoId': videoId});
     var items = _commentsFrom(data);
@@ -336,15 +473,26 @@ class InnertubeApiService {
     final items = <CommentModel>[];
     _walk(data, (key, node) {
       if (items.length >= 40) return;
-      if (key != 'commentRenderer' && key != 'commentViewModel') return;
+      if (key != 'commentRenderer' &&
+          key != 'commentViewModel' &&
+          key != 'commentEntityPayload') {
+        return;
+      }
+      final properties = node['properties'];
       final text =
           _text(node['contentText']) ??
           _text(node['content']) ??
-          _text(node['commentText']);
+          (node['content'] is Map
+              ? _text((node['content'] as Map)['content'])
+              : null) ??
+          _text(node['commentText']) ??
+          (properties is Map ? _text(properties['content']) : null);
+      final authorNode = node['author'];
       final author =
           _text(node['authorText']) ??
           _text(node['authorName']) ??
-          _text(node['author']);
+          _text(node['author']) ??
+          (authorNode is Map ? _text(authorNode['displayName']) : null);
       if (text == null || author == null) return;
       items.add(
         CommentModel(
@@ -365,10 +513,21 @@ class InnertubeApiService {
   }
 
   String? _commentContinuation(Map<String, dynamic> data) {
+    String? token;
+    _walk(data, (key, node) {
+      if (token != null || key != 'engagementPanelSectionListRenderer') return;
+      final id = node['panelIdentifier'] ?? node['targetId'];
+      final name = id is String ? id.toLowerCase() : '';
+      if (!name.contains('comment')) return;
+      final command = _findNamed(node, 'continuationCommand');
+      final value = command?['token'];
+      if (value is String && value.isNotEmpty) token = value;
+    });
+    if (token != null) return token;
     final panel = _findNamed(data, 'engagementPanelSectionListRenderer');
     final command = _findNamed(panel ?? data, 'continuationCommand');
-    final token = command?['token'];
-    if (token is String && token.isNotEmpty) return token;
+    final value = command?['token'];
+    if (value is String && value.isNotEmpty) return value;
     return null;
   }
 
@@ -505,8 +664,11 @@ class InnertubeApiService {
   }
 
   Map<String, dynamic> _context() {
+    final chosen = _language?.call() ?? '';
     final locale = Platform.localeName.split(RegExp('[_-]'));
-    final language = locale.isEmpty || locale.first.isEmpty
+    final language = chosen.isNotEmpty
+        ? chosen
+        : locale.isEmpty || locale.first.isEmpty
         ? 'en'
         : locale.first;
     final region = locale.length > 1 && locale[1].isNotEmpty
@@ -729,8 +891,11 @@ class InnertubeApiService {
       description: _text(node['descriptionSnippet']) ?? '',
       thumbnailUrl: _thumbnail(node['thumbnail']),
       channelAvatarUrl: _channelAvatar(node),
-      duration: AppFormat.parseClock(_text(node['lengthText'])),
+      duration: _durationOf(node),
       viewCount: AppFormat.parseCompact(views),
+      likeCount: _labeledCount(node, const ['like', "j'aime", 'jaime']),
+      dislikeCount: _labeledCount(node, const ['dislike', "n'aime"]),
+      commentCount: _labeledCount(node, const ['comment']),
       publishedLabel: _text(node['publishedTimeText']) ?? views,
       isLive: views.toLowerCase().contains('watching'),
     );
@@ -1009,19 +1174,98 @@ class InnertubeApiService {
     return null;
   }
 
+  Future<List<FeedChipModel>> _accountChipsFromHomePage() async {
+    if (!_session().signedIn) return const [];
+    try {
+      await _ensureClientVersion();
+      final headers = _headers()
+        ..remove('Content-Type')
+        ..['Accept'] = 'text/html,application/xhtml+xml';
+      final response = await _client
+          .get(Uri.parse('${AppConstants.youtubeOrigin}/'), headers: headers)
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode >= 400) return const [];
+      final data =
+          _jsonObjectAfter(response.body, 'var ytInitialData = ') ??
+          _jsonObjectAfter(response.body, 'ytInitialData = ');
+      if (data == null) return const [];
+      return _chipsFrom(data);
+    } catch (error) {
+      debugPrint('Account chips unavailable: $error');
+      return const [];
+    }
+  }
+
+  Map<String, dynamic>? _jsonObjectAfter(String source, String marker) {
+    final markerAt = source.indexOf(marker);
+    if (markerAt < 0) return null;
+    final start = source.indexOf('{', markerAt + marker.length);
+    if (start < 0) return null;
+    var depth = 0;
+    var inString = false;
+    var escape = false;
+    for (var index = start; index < source.length; index++) {
+      final char = source[index];
+      if (inString) {
+        if (escape) {
+          escape = false;
+        } else if (char == '\\') {
+          escape = true;
+        } else if (char == '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (char == '"') {
+        inString = true;
+      } else if (char == '{') {
+        depth++;
+      } else if (char == '}') {
+        depth--;
+        if (depth == 0) {
+          final decoded = jsonDecode(source.substring(start, index + 1));
+          if (decoded is Map) return Map<String, dynamic>.from(decoded);
+          return null;
+        }
+      }
+    }
+    return null;
+  }
+
   List<FeedChipModel> _chipsFrom(Map<String, dynamic> data) {
-    final bar = _findNamed(data, 'feedFilterChipBarRenderer');
-    if (bar == null) return const [];
+    Map<String, dynamic>? bar;
+    _walk(data, (key, node) {
+      if (bar != null) return;
+      if (key == 'feedFilterChipBarRenderer' ||
+          key == 'feedFilterChipBarViewModel' ||
+          key == 'chipBarViewModel' ||
+          key == 'chipCloudRenderer') {
+        bar = node;
+      }
+    });
     final chips = <FeedChipModel>[];
     final seen = <String>{};
-    _walk(bar, (key, node) {
-      if (key != 'chipCloudChipRenderer') return;
-      final label = _text(node['text']);
-      if (label == null || !seen.add(label.toLowerCase())) return;
+    void take(String key, Map<String, dynamic> node) {
+      if (key != 'chipCloudChipRenderer' &&
+          key != 'chipViewModel' &&
+          key != 'chipCloudChipViewModel') {
+        return;
+      }
+      final label =
+          _text(node['text']) ??
+          _text(node['displayText']) ??
+          _text(node['chipText']) ??
+          _text(node['title']);
+      if (label == null || label.length > 48) return;
       final endpoint = _findNamed(node, 'browseEndpoint');
       final params = endpoint?['params'];
       final command = _findNamed(node, 'continuationCommand');
       final token = command?['token'];
+      final hasParams = params is String && params.isNotEmpty;
+      final hasToken = token is String && token.isNotEmpty;
+      final selected = node['isSelected'] == true || node['selected'] == true;
+      if (!hasParams && !hasToken && !selected && chips.isNotEmpty) return;
+      if (!seen.add(label.toLowerCase())) return;
       final id = chips.isEmpty
           ? 'all'
           : _chipId(label, chips.length, chips.map((chip) => chip.id));
@@ -1030,15 +1274,18 @@ class InnertubeApiService {
           id: id,
           label: label,
           query: id == 'all' ? null : label,
-          params: id == 'all' || params is! String || params.isEmpty
-              ? null
-              : params,
-          continuationToken: id == 'all' || token is! String || token.isEmpty
-              ? null
-              : token,
+          params: id == 'all' || !hasParams ? null : params,
+          continuationToken: id == 'all' || !hasToken ? null : token,
         ),
       );
-    });
+    }
+
+    if (bar != null) {
+      _walk(bar!, take);
+    }
+    if (chips.isEmpty) {
+      _walk(data, take);
+    }
     return chips;
   }
 
@@ -1382,10 +1629,57 @@ class InnertubeApiService {
       channelId: _channelId(node),
       thumbnailUrl: _sourceUrl(image),
       channelAvatarUrl: _channelAvatar(node),
+      duration: _durationOf(node),
       viewCount: AppFormat.parseCompact(views),
+      likeCount: _labeledCount(node, const ['like', "j'aime", 'jaime']),
+      dislikeCount: _labeledCount(node, const ['dislike', "n'aime"]),
+      commentCount: _labeledCount(node, const ['comment']),
       publishedLabel: parts.length > 2 ? parts.last : views,
       isLive: views.toLowerCase().contains('watching'),
     );
+  }
+
+  Duration? _durationOf(Map<String, dynamic> node) {
+    final direct = AppFormat.parseClock(_text(node['lengthText']));
+    if (direct != null) return direct;
+    final overlay = _findNamed(node, 'thumbnailOverlayTimeStatusRenderer');
+    final badge = AppFormat.parseClock(_text(overlay?['text']));
+    if (badge != null) return badge;
+    Duration? spoken;
+    _walk(node, (key, child) {
+      if (spoken != null) return;
+      if (key != 'accessibility' &&
+          key != 'accessibilityData' &&
+          key != 'accessibilityText') {
+        return;
+      }
+      final label =
+          _text(child) ??
+          (child['label'] is String ? child['label'] as String : null);
+      spoken = AppFormat.parseSpokenDuration(label);
+    });
+    return spoken;
+  }
+
+  int? _labeledCount(Map<String, dynamic> node, List<String> labels) {
+    final texts = <String>[];
+    _walk(node, (key, child) {
+      if (key != 'accessibility' &&
+          key != 'accessibilityData' &&
+          key != 'accessibilityText' &&
+          key != 'text') {
+        return;
+      }
+      final label =
+          _text(child) ??
+          (child['label'] is String ? child['label'] as String : null);
+      if (label != null) texts.add(label);
+    });
+    for (final text in texts) {
+      final count = AppFormat.labeledCount(text, labels);
+      if (count != null) return count;
+    }
+    return null;
   }
 
   String _channelAvatar(Map<String, dynamic> node) {

@@ -5,8 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../core/app_nav.dart';
 import '../../core/app_scope.dart';
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
+import '../../core/getx.dart';
 import '../../models/comment_model.dart';
 import '../../models/video_model.dart';
 import '../../services/innertube_api_service.dart';
@@ -49,6 +52,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Duration? _skippedUntil;
   MediaSessionController? _session;
   String? _trackedId;
+  var _fullscreen = false;
 
   @override
   void initState() {
@@ -68,13 +72,47 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _session = media;
     _trackedId = media.current?.video.id;
     media.addListener(_onSession);
+    media.attachSurface();
   }
 
   @override
   void dispose() {
     _hintTimer?.cancel();
     _session?.removeListener(_onSession);
+    _session?.detachSurface();
+    if (_fullscreen) {
+      unawaited(_restoreChrome());
+    }
     super.dispose();
+  }
+
+  Future<void> _restoreChrome() async {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+  }
+
+  Future<void> _toggleFullscreen() async {
+    final next = !_fullscreen;
+    setState(() => _fullscreen = next);
+    if (next) {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      return;
+    }
+    await _restoreChrome();
+  }
+
+  Future<void> _enterMiniWindow() async {
+    try {
+      await const MethodChannel(
+        'com.ystream/session',
+      ).invokeMethod<bool>('enterPip');
+    } catch (error) {
+      debugPrint('Picture in picture skipped: $error');
+    }
   }
 
   void _onSession() {
@@ -99,7 +137,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (video == null) return;
     _likes = video.likeCount;
     _dislikes = video.dislikeCount;
-    CommentFeed comments;
+    CommentFeed comments = const CommentFeed([]);
     try {
       final live = await services.innertube.comments(video.id);
       comments = live.isEmpty
@@ -107,9 +145,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
           : CommentFeed(live);
     } catch (error) {
       debugPrint('Comments skipped: $error');
-      comments = await services.streams.commentPage(video.id);
+      try {
+        comments = await services.streams.commentPage(video.id);
+      } catch (fallback) {
+        debugPrint('Comment fallback skipped: $fallback');
+      }
     }
-    final related = await services.streams.relatedTo(video.id);
+    var related = const <VideoModel>[];
+    try {
+      related = await services.streams.relatedTo(video.id);
+    } catch (error) {
+      debugPrint('Related videos skipped: $error');
+    }
     if (!mounted) return;
     if (YStreamScope.of(context).media.current?.video.id != video.id) {
       return;
@@ -147,7 +194,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final nextAudio = !media.audioOnly;
     await media.setPresentation(audioOnly: nextAudio);
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(playbackRoute(nextAudio));
+    AppNav.replacePlayback(playbackPage(nextAudio));
   }
 
   Future<void> _quality() async {
@@ -162,12 +209,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: ListView(
           shrinkWrap: true,
           children: [
-            const ListTile(title: Text('Quality')),
+            ListTile(title: Text(context.tr('quality'))),
             for (final option in options)
               ListTile(
                 title: Text(option.label),
                 subtitle: Text(
-                  option.includesAudio ? 'Video + audio' : 'Video',
+                  option.includesAudio
+                      ? context.tr('videoAudio')
+                      : context.tr('video'),
                 ),
                 onTap: () => Navigator.pop(context, option),
               ),
@@ -197,20 +246,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: ListView(
           shrinkWrap: true,
           children: [
-            const ListTile(title: Text('Subtitles')),
-            _CaptionStyleControls(settings: YStreamScope.of(context).settings),
+            ListTile(title: Text(context.tr('subtitles'))),
+            const _CaptionStyleControls(),
             ListTile(
-              title: const Text('Off'),
+              title: Text(context.tr('off')),
               trailing: media.activeCaptionCode == null
                   ? const Icon(Icons.check_rounded, color: AppColors.cyan)
                   : null,
               onTap: () => Navigator.pop(context, ''),
             ),
             if (tracks.isEmpty)
-              const ListTile(
+              ListTile(
                 title: Text(
-                  'No subtitle tracks',
-                  style: TextStyle(color: AppColors.textSecondary),
+                  context.tr('noSubtitleTracks'),
+                  style: const TextStyle(color: AppColors.textSecondary),
                 ),
               ),
             for (final track in tracks)
@@ -244,7 +293,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
       if (!started || !mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Download started')));
+          .showSnackBar(SnackBar(content: Text(context.tr('downloadStarted'))));
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -261,15 +310,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!services.auth.isSignedIn) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Sign in to rate this video.'),
+          content: Text(context.tr('signInRate')),
           action: SnackBarAction(
-            label: 'Sign in',
+            label: context.tr('signIn'),
             onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const AuthWebViewScreen(),
-                ),
-              );
+              AppNav.to(const AuthWebViewScreen());
             },
           ),
         ),
@@ -336,7 +381,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           video: video,
           scroll: scroll,
           onSeek: (position) async {
-            Navigator.of(context).pop();
+            AppNav.back();
             await YStreamScope.of(this.context).media.seek(position);
           },
         ),
@@ -366,26 +411,34 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _openChannel(VideoModel video) {
     if (video.channelId.isEmpty) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) =>
-            ChannelScreen(channelId: video.channelId, title: video.author),
-      ),
+    AppNav.to(
+      ChannelScreen(channelId: video.channelId, title: video.author),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final services = YStreamScope.of(context);
-    final media = services.media;
-    return ListenableBuilder(
-      listenable: media,
-      builder: (context, _) {
+    return GetBuilder<MediaSessionController>(
+      builder: (media) {
         final playback = media.current;
         final video = playback?.video;
         if (video == null) {
-          return const Scaffold(
-            body: Center(child: Text('Nothing is playing')),
+          return Scaffold(
+            body: Center(child: Text(context.tr('nothingPlaying'))),
+          );
+        }
+        if (_fullscreen || media.pictureInPicture) {
+          return Scaffold(
+            backgroundColor: Colors.black,
+            body: LayoutBuilder(
+              builder: (context, constraints) => _surface(
+                media,
+                services.settings.backgroundAudio,
+                constraints.maxWidth,
+                constraints.maxHeight,
+              ),
+            ),
           );
         }
         return Scaffold(
@@ -449,20 +502,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        _action(Icons.tune_rounded, 'Quality', _quality),
+                        _action(
+                          Icons.tune_rounded,
+                          context.tr('quality'),
+                          _quality,
+                        ),
                         _action(
                           media.audioOnly
                               ? Icons.videocam_rounded
                               : Icons.headphones_rounded,
-                          media.audioOnly ? 'Video' : 'Music',
+                          media.audioOnly
+                              ? context.tr('video')
+                              : context.tr('music'),
                           _toggleAudio,
                         ),
                         _action(
                           Icons.closed_caption_rounded,
-                          'Subtitles',
+                          context.tr('subtitles'),
                           _captions,
                         ),
-                        _action(Icons.download_rounded, 'Download', _download),
+                        _action(
+                          Icons.download_rounded,
+                          context.tr('download'),
+                          _download,
+                        ),
                         _action(
                           Icons.speed_rounded,
                           '${media.playbackRate}x',
@@ -470,13 +533,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         ),
                         _action(
                           Icons.bedtime_rounded,
-                          media.sleepLabel ?? 'Sleep',
+                          media.sleepLabel == 'End of video'
+                              ? context.tr('endOfVideo')
+                              : media.sleepLabel ?? context.tr('sleep'),
                           _sleep,
                         ),
                         if (_chapters.isNotEmpty)
                           _action(
                             Icons.bookmark_rounded,
-                            'Chapters',
+                            context.tr('chapters'),
                             _chaptersSheet,
                           ),
                       ],
@@ -485,9 +550,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     _commentPreview(video.id),
                     if (_upcoming(media).isNotEmpty) ...[
                       const SizedBox(height: 22),
-                      const Text(
-                        'Up next',
-                        style: TextStyle(fontWeight: FontWeight.w600),
+                      Text(
+                        context.tr('upNext'),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 8),
                       for (final item in _upcoming(media))
@@ -536,8 +601,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   String? _segmentLabel(String title) {
     final lower = title.toLowerCase();
-    if (lower.contains('sponsor')) return 'Skip sponsor';
-    if (lower.contains('intro')) return 'Skip intro';
+    if (lower.contains('sponsor')) return context.tr('skipSponsor');
+    if (lower.contains('intro')) return context.tr('skipIntro');
     return null;
   }
 
@@ -566,11 +631,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
         final delta = (origin - details.localPosition.dy) / height;
         if (_dragLeft) {
           setState(() => _dim = (_dragOriginDim - delta).clamp(0.0, 0.82));
-          _flash('Brightness ${((1 - _dim) * 100).round()}%');
+          _flash(
+            context.tr('brightness', {
+              'value': '${((1 - _dim) * 100).round()}',
+            }),
+          );
         } else {
           final volume = (_dragOriginVolume + delta * 100).clamp(0.0, 100.0);
           unawaited(media.setVolume(volume));
-          _flash('Volume ${volume.round()}%');
+          _flash(context.tr('volume', {'value': '${volume.round()}'}));
         }
       },
       child: Stack(
@@ -591,7 +660,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             IgnorePointer(
               child: ColoredBox(color: Colors.black.withValues(alpha: _dim)),
             ),
-          if (_showChrome) _chrome(),
+          if (_showChrome && !media.pictureInPicture) _chrome(),
           StreamBuilder<Duration>(
             stream: media.player.stream.position,
             builder: (context, snapshot) {
@@ -687,12 +756,41 @@ class _PlayerScreenState extends State<PlayerScreen> {
           colors: [Color(0xCC0F0F13), Color(0x00000000), Color(0xCC0F0F13)],
         ),
       ),
-      child: Align(
-        alignment: Alignment.topLeft,
-        child: IconButton(
-          onPressed: () => Navigator.of(context).maybePop(),
-          icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32),
-        ),
+      child: Column(
+        children: [
+          Align(
+            alignment: Alignment.topLeft,
+            child: IconButton(
+              onPressed: _fullscreen ? _toggleFullscreen : AppNav.back,
+              icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32),
+            ),
+          ),
+          const Spacer(),
+          Align(
+            alignment: Alignment.bottomRight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: context.tr('miniWindow'),
+                  onPressed: _enterMiniWindow,
+                  icon: const Icon(Icons.picture_in_picture_alt_rounded),
+                ),
+                IconButton(
+                  tooltip: _fullscreen
+                      ? context.tr('exitFullscreen')
+                      : context.tr('fullscreen'),
+                  onPressed: _toggleFullscreen,
+                  icon: Icon(
+                    _fullscreen
+                        ? Icons.fullscreen_exit_rounded
+                        : Icons.fullscreen_rounded,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -707,7 +805,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
           icon: _rating == VideoRating.liked
               ? Icons.thumb_up_rounded
               : Icons.thumb_up_outlined,
-          label: likes == null ? 'Like' : AppFormat.compactCount(likes),
+          label: likes == null
+              ? context.tr('like')
+              : AppFormat.compactCount(likes),
           onTap: () => _rate(VideoRating.liked),
         ),
         const SizedBox(width: 8),
@@ -717,7 +817,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ? Icons.thumb_down_rounded
               : Icons.thumb_down_outlined,
           label: dislikes == null
-              ? 'Dislike'
+              ? context.tr('dislike')
               : AppFormat.compactCount(dislikes),
           onTap: () => _rate(VideoRating.disliked),
         ),
@@ -766,15 +866,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Comments',
-                style: TextStyle(fontWeight: FontWeight.w700),
+              Text(
+                context.tr('comments'),
+                style: const TextStyle(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 8),
-              if (first == null)
-                const Text(
-                  'View comments',
-                  style: TextStyle(color: AppColors.textSecondary),
+              if (_comments == null)
+                Text(
+                  context.tr('loadingComments'),
+                  style: const TextStyle(color: AppColors.textSecondary),
+                )
+              else if (first == null)
+                Text(
+                  context.tr('noComments'),
+                  style: const TextStyle(color: AppColors.textSecondary),
                 )
               else
                 _CommentTile(comment: first),
@@ -796,7 +901,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: ListView(
           shrinkWrap: true,
           children: [
-            const ListTile(title: Text('Playback speed')),
+            ListTile(title: Text(context.tr('playbackSpeed'))),
             for (final rate in rates)
               ListTile(
                 title: Text('${rate}x'),
@@ -823,9 +928,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: ListView(
           shrinkWrap: true,
           children: [
-            const ListTile(title: Text('Sleep timer')),
+            ListTile(title: Text(context.tr('sleepTimer'))),
             ListTile(
-              title: const Text('Off'),
+              title: Text(context.tr('off')),
               trailing: media.sleepLabel == null
                   ? const Icon(Icons.check_rounded, color: AppColors.cyan)
                   : null,
@@ -837,7 +942,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 onTap: () => Navigator.pop(context, Duration(minutes: minutes)),
               ),
             ListTile(
-              title: const Text('End of video'),
+              title: Text(context.tr('endOfVideo')),
               trailing: media.sleepAtEnd
                   ? const Icon(Icons.check_rounded, color: AppColors.cyan)
                   : null,
@@ -869,7 +974,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: ListView(
           shrinkWrap: true,
           children: [
-            const ListTile(title: Text('Chapters')),
+            ListTile(title: Text(context.tr('chapters'))),
             for (final chapter in chapters)
               ListTile(
                 leading: Text(
@@ -1030,7 +1135,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String _metaLine(VideoModel video) {
     final parts = <String>[
       if (video.viewCount != null && video.viewCount! > 0)
-        '${AppFormat.compactCount(video.viewCount)} views',
+        context.tr('views', {
+          'count': AppFormat.compactCount(video.viewCount),
+        }),
       if (video.uploadDate != null) _formatDate(video.uploadDate!),
       if (video.uploadDate == null && video.publishedLabel.isNotEmpty)
         video.publishedLabel,
@@ -1048,15 +1155,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
 }
 
 class _CaptionStyleControls extends StatelessWidget {
-  const _CaptionStyleControls({required this.settings});
-
-  final SettingsService settings;
+  const _CaptionStyleControls();
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: settings,
-      builder: (context, _) {
+    return GetBuilder<SettingsService>(
+      builder: (settings) {
         final offset = settings.captionOffsetMs / 1000;
         final offsetLabel = offset == 0
             ? '0.0s'
@@ -1064,7 +1168,7 @@ class _CaptionStyleControls extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const ListTile(title: Text('Appearance')),
+            ListTile(title: Text(context.tr('appearance'))),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Wrap(
@@ -1097,10 +1201,10 @@ class _CaptionStyleControls extends StatelessWidget {
                     ChoiceChip(
                       label: Text(
                         item == 0
-                            ? 'Soft'
+                            ? context.tr('soft')
                             : item == 1
-                            ? 'Balanced'
-                            : 'High',
+                            ? context.tr('balanced')
+                            : context.tr('high'),
                       ),
                       selected: settings.captionContrast == item,
                       onSelected: (_) => settings.setCaptionContrast(item),
@@ -1109,8 +1213,8 @@ class _CaptionStyleControls extends StatelessWidget {
               ),
             ),
             ListTile(
-              title: const Text('Sync offset'),
-              subtitle: const Text('Positive shows subtitles later'),
+              title: Text(context.tr('syncOffset')),
+              subtitle: Text(context.tr('syncOffsetHint')),
               trailing: Text(offsetLabel),
             ),
             Padding(
@@ -1281,7 +1385,9 @@ class _DescriptionSheetState extends State<_DescriptionSheet> {
         Text(
           [
             if (video.viewCount != null)
-              '${AppFormat.compactCount(video.viewCount)} views',
+              context.tr('views', {
+                'count': AppFormat.compactCount(video.viewCount),
+              }),
             if (video.uploadDate != null) _formatDate(video.uploadDate!),
             video.author,
           ].where((part) => part.isNotEmpty).join(' · '),
@@ -1301,13 +1407,8 @@ class _DescriptionSheetState extends State<_DescriptionSheet> {
                   backgroundColor: const Color(0xFF272727),
                   side: BorderSide.none,
                   onPressed: () {
-                    final navigator = Navigator.of(context);
-                    navigator.pop();
-                    navigator.push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => SearchScreen(initialQuery: tag),
-                      ),
-                    );
+                    AppNav.back();
+                    AppNav.to(SearchScreen(initialQuery: tag));
                   },
                 ),
             ],
@@ -1319,9 +1420,9 @@ class _DescriptionSheetState extends State<_DescriptionSheet> {
 
   TextSpan _description(String source) {
     if (source.isEmpty) {
-      return const TextSpan(
-        text: 'No description',
-        style: TextStyle(color: AppColors.textSecondary),
+      return TextSpan(
+        text: context.tr('noDescription'),
+        style: const TextStyle(color: AppColors.textSecondary),
       );
     }
     final pattern = RegExp(r'(https?://[^\s]+)|(\b\d{1,2}:\d{2}(?::\d{2})?\b)');
@@ -1341,7 +1442,7 @@ class _DescriptionSheetState extends State<_DescriptionSheet> {
           }
           Clipboard.setData(ClipboardData(text: token));
           ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('Link copied')));
+              .showSnackBar(SnackBar(content: Text(context.tr('linkCopied'))));
         };
       _recognizers.add(recognizer);
       spans.add(
@@ -1416,8 +1517,21 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     if (_started) return;
     _started = true;
     if (_items.isEmpty && mounted) setState(() => _loading = true);
-    final feed = await YStreamScope.of(context).streams
-        .commentPage(widget.videoId);
+    final services = YStreamScope.of(context);
+    var feed = CommentFeed(_items);
+    try {
+      final live = await services.innertube.comments(widget.videoId);
+      if (live.isNotEmpty) feed = CommentFeed(live);
+    } catch (error) {
+      debugPrint('Comments skipped: $error');
+    }
+    if (feed.comments.isEmpty) {
+      try {
+        feed = await services.streams.commentPage(widget.videoId);
+      } catch (error) {
+        debugPrint('Comment fallback skipped: $error');
+      }
+    }
     if (!mounted) return;
     setState(() {
       _feed = feed;
@@ -1457,9 +1571,9 @@ class _CommentsSheetState extends State<_CommentsSheet> {
       controller: widget.scroll,
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       children: [
-        const Text(
-          'Comments',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+        Text(
+          context.tr('comments'),
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -1467,10 +1581,10 @@ class _CommentsSheetState extends State<_CommentsSheet> {
           onChanged: (value) =>
               setState(() => _keyword = value.trim().toLowerCase()),
           style: const TextStyle(fontSize: 14),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             isDense: true,
-            hintText: 'Filter comments',
-            prefixIcon: Icon(Icons.search_rounded, size: 20),
+            hintText: context.tr('filterComments'),
+            prefixIcon: const Icon(Icons.search_rounded, size: 20),
           ),
         ),
         const SizedBox(height: 12),
@@ -1481,7 +1595,9 @@ class _CommentsSheetState extends State<_CommentsSheet> {
           )
         else if (visible.isEmpty)
           Text(
-            _items.isEmpty ? 'No comments' : 'No comments match',
+            _items.isEmpty
+                ? context.tr('noComments')
+                : context.tr('noCommentsMatch'),
             style: const TextStyle(color: AppColors.textSecondary),
           )
         else
@@ -1552,7 +1668,9 @@ class _CommentTile extends StatelessWidget {
               if (comment.likeCount > 0) ...[
                 const SizedBox(height: 4),
                 Text(
-                  '${AppFormat.compactCount(comment.likeCount)} likes',
+                  context.tr('likesCount', {
+                    'count': AppFormat.compactCount(comment.likeCount),
+                  }),
                   style: const TextStyle(
                     color: AppColors.textMuted,
                     fontSize: 12,

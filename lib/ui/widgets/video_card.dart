@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_nav.dart';
 import '../../core/app_scope.dart';
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
 import '../../models/video_model.dart';
 import '../playback.dart';
 import '../screens/auth_webview_screen.dart';
@@ -61,8 +63,54 @@ class VideoCard extends StatefulWidget {
 
 class _VideoCardState extends State<VideoCard> {
   var _busy = false;
+  var _askedStats = false;
+  VideoModel? _filled;
 
-  VideoModel get video => widget.video;
+  VideoModel get video => _filled ?? widget.video;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_askedStats) return;
+    _askedStats = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadStats());
+  }
+
+  @override
+  void didUpdateWidget(covariant VideoCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.video.id == widget.video.id) return;
+    _filled = null;
+    _askedStats = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _askedStats) return;
+      _askedStats = true;
+      _loadStats();
+    });
+  }
+
+  Future<void> _loadStats() async {
+    if (!mounted) return;
+    final current = widget.video;
+    if (current.duration != null &&
+        current.likeCount != null &&
+        current.dislikeCount != null &&
+        current.commentCount != null) {
+      return;
+    }
+    final services = YStreamScope.of(context);
+    try {
+      var next = await services.innertube.cardStats(current);
+      if (next.dislikeCount == null) {
+        final dislikes = await services.streams.dislikeCount(current.id);
+        if (dislikes != null) next = next.copyWith(dislikeCount: dislikes);
+      }
+      if (!mounted || widget.video.id != current.id) return;
+      setState(() => _filled = next);
+    } catch (error) {
+      debugPrint('Video card stats skipped: $error');
+    }
+  }
 
   void _openChannel() {
     if (widget.onChannel != null) {
@@ -70,11 +118,8 @@ class _VideoCardState extends State<VideoCard> {
       return;
     }
     if (video.channelId.isEmpty) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) =>
-            ChannelScreen(channelId: video.channelId, title: video.author),
-      ),
+    AppNav.to(
+      ChannelScreen(channelId: video.channelId, title: video.author),
     );
   }
 
@@ -110,10 +155,12 @@ class _VideoCardState extends State<VideoCard> {
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            audioOnly ? 'Audio download started' : 'Video download started',
+            audioOnly
+                ? context.tr('audioDownloadStarted')
+                : context.tr('videoDownloadStarted'),
           ),
           action: SnackBarAction(
-            label: 'View',
+            label: context.tr('view'),
             onPressed: () => MainNavigationScaffold.select(
               context,
               MainNavigationScaffold.downloads,
@@ -138,16 +185,12 @@ class _VideoCardState extends State<VideoCard> {
     if (!services.auth.isSignedIn) {
       messenger.showSnackBar(
         SnackBar(
-          content: const Text('Sign in to use Watch Later.'),
+          content: Text(context.tr('signInWatchLater')),
           action: SnackBarAction(
-            label: 'Sign in',
+            label: context.tr('signIn'),
             onPressed: () {
               if (!mounted) return;
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const AuthWebViewScreen(),
-                ),
-              );
+              AppNav.to(const AuthWebViewScreen());
             },
           ),
         ),
@@ -159,7 +202,7 @@ class _VideoCardState extends State<VideoCard> {
       await services.innertube.addToWatchLater(video.id);
       if (!mounted) return;
       messenger.showSnackBar(
-        const SnackBar(content: Text('Saved to Watch Later')),
+        SnackBar(content: Text(context.tr('savedWatchLater'))),
       );
     } catch (error) {
       if (!mounted) return;
@@ -175,13 +218,16 @@ class _VideoCardState extends State<VideoCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final views = video.viewCount != null && video.viewCount! > 0
-        ? '${AppFormat.compactCount(video.viewCount)} views'
+        ? context.tr('views', {
+            'count': AppFormat.compactCount(video.viewCount),
+          })
         : '';
     final published = video.publishedLabel;
     final date = published.isEmpty || published.toLowerCase().contains('view')
         ? ''
         : published;
     final meta = [
+      if (video.duration != null) AppFormat.clock(video.duration),
       if (views.isNotEmpty) views,
       if (date.isNotEmpty) date,
     ].join(' · ');
@@ -284,12 +330,16 @@ class _VideoCardState extends State<VideoCard> {
                           ),
                         ),
                       ],
+                      if (_hasStats(video)) ...[
+                        const SizedBox(height: 4),
+                        _StatRow(video: video),
+                      ],
                     ],
                   ),
                 ),
               ),
               PopupMenuButton<String>(
-                tooltip: 'More',
+                tooltip: context.tr('more'),
                 enabled: !_busy,
                 color: AppColors.surface,
                 icon: Icon(
@@ -297,20 +347,79 @@ class _VideoCardState extends State<VideoCard> {
                   color: AppColors.textSecondary,
                 ),
                 onSelected: _menu,
-                itemBuilder: (context) => const [
-                  PopupMenuItem(value: 'listen', child: Text('Audio only')),
-                  PopupMenuItem(value: 'video', child: Text('Download Video')),
+                itemBuilder: (context) => [
+                  PopupMenuItem(
+                    value: 'listen',
+                    child: Text(context.tr('audioOnly')),
+                  ),
+                  PopupMenuItem(
+                    value: 'video',
+                    child: Text(context.tr('downloadVideo')),
+                  ),
                   PopupMenuItem(
                     value: 'audio',
-                    child: Text('Download Audio (MP3/M4A)'),
+                    child: Text(context.tr('downloadAudioLong')),
                   ),
-                  PopupMenuItem(value: 'later', child: Text('Watch Later')),
+                  PopupMenuItem(
+                    value: 'later',
+                    child: Text(context.tr('watchLater')),
+                  ),
                 ],
               ),
             ],
           ),
         ],
       ),
+    );
+  }
+}
+
+bool _hasStats(VideoModel video) {
+  return video.likeCount != null ||
+      video.dislikeCount != null ||
+      video.commentCount != null;
+}
+
+class _StatRow extends StatelessWidget {
+  const _StatRow({required this.video});
+
+  final VideoModel video;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 10,
+      runSpacing: 4,
+      children: [
+        if (video.likeCount != null)
+          _Stat(icon: Icons.thumb_up_outlined, value: video.likeCount!),
+        if (video.dislikeCount != null)
+          _Stat(icon: Icons.thumb_down_outlined, value: video.dislikeCount!),
+        if (video.commentCount != null)
+          _Stat(icon: Icons.mode_comment_outlined, value: video.commentCount!),
+      ],
+    );
+  }
+}
+
+class _Stat extends StatelessWidget {
+  const _Stat({required this.icon, required this.value});
+
+  final IconData icon;
+  final int value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13, color: AppColors.textMuted),
+        const SizedBox(width: 3),
+        Text(
+          AppFormat.compactCount(value),
+          style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+        ),
+      ],
     );
   }
 }
@@ -326,9 +435,9 @@ class _LiveBadge extends StatelessWidget {
         color: AppColors.crimson,
         borderRadius: BorderRadius.circular(8),
       ),
-      child: const Text(
-        'LIVE',
-        style: TextStyle(
+      child: Text(
+        context.tr('live'),
+        style: const TextStyle(
           color: Colors.white,
           fontSize: 11,
           fontWeight: FontWeight.w700,

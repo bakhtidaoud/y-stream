@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:lottie/lottie.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_nav.dart';
 import '../../core/app_scope.dart';
 import '../../core/constants.dart';
 import '../../core/theme.dart';
+import 'language_screen.dart';
 import 'main_navigation_scaffold.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -48,20 +50,11 @@ class _SplashScreenState extends State<SplashScreen>
       return;
     }
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      PageRouteBuilder<void>(
-        transitionDuration: const Duration(milliseconds: 700),
-        reverseTransitionDuration: const Duration(milliseconds: 400),
-        pageBuilder: (context, animation, secondaryAnimation) {
-          return FadeTransition(
-            opacity: CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
-            ),
-            child: const MainNavigationScaffold(),
-          );
-        },
-      ),
+    AppNav.off(
+      services.settings.languageChosen
+          ? const MainNavigationScaffold()
+          : const LanguageScreen(),
+      duration: const Duration(milliseconds: 700),
     );
   }
 

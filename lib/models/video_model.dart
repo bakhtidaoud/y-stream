@@ -10,6 +10,7 @@ class VideoModel {
     this.duration,
     this.viewCount,
     this.likeCount,
+    this.commentCount,
     this.uploadDate,
     this.publishedLabel = '',
     this.isLive = false,
@@ -28,6 +29,7 @@ class VideoModel {
   final Duration? duration;
   final int? viewCount;
   final int? likeCount;
+  final int? commentCount;
   final DateTime? uploadDate;
   final String publishedLabel;
   final bool isLive;
@@ -37,7 +39,11 @@ class VideoModel {
 
   String get watchUrl => 'https://www.youtube.com/watch?v=$id';
 
-  VideoModel copyWith({int? dislikeCount, String? localPath}) {
+  VideoModel copyWith({
+    int? dislikeCount,
+    int? commentCount,
+    String? localPath,
+  }) {
     return VideoModel(
       id: id,
       title: title,
@@ -49,6 +55,7 @@ class VideoModel {
       duration: duration,
       viewCount: viewCount,
       likeCount: likeCount,
+      commentCount: commentCount ?? this.commentCount,
       uploadDate: uploadDate,
       publishedLabel: publishedLabel,
       isLive: isLive,

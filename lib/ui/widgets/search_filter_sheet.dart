@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
 import '../../services/search_service.dart';
 
 Future<SearchFilterOptions?> showSearchFilterSheet(
@@ -37,11 +38,14 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
               child: Text(
-                'Filters',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                context.tr('filters'),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
             Expanded(
@@ -49,11 +53,11 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                 children: [
                   _group(
-                    'Sort by',
+                    context.tr('sortBy'),
                     children: [
                       for (final sort in SearchSort.values)
                         _choice(
-                          _sortLabel(sort),
+                          _sortLabel(context, sort),
                           _filters.sort == sort,
                           () => setState(
                             () => _filters = _filters.copyWith(sort: sort),
@@ -62,11 +66,11 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                     ],
                   ),
                   _group(
-                    'Type',
+                    context.tr('type'),
                     children: [
                       for (final type in SearchTypeFilter.values)
                         _choice(
-                          _typeLabel(type),
+                          _typeLabel(context, type),
                           _filters.type == type,
                           () => setState(
                             () => _filters = _filters.copyWith(type: type),
@@ -75,12 +79,12 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                     ],
                   ),
                   _group(
-                    'Upload date',
+                    context.tr('uploadDate'),
                     children: [
                       for (final date in SearchUploadDate.values)
                         if (date != SearchUploadDate.any)
                           _choice(
-                            _dateLabel(date),
+                            _dateLabel(context, date),
                             _filters.uploadDate == date,
                             () => setState(() {
                               _filters = _filters.copyWith(
@@ -93,12 +97,12 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                     ],
                   ),
                   _group(
-                    'Duration',
+                    context.tr('duration'),
                     children: [
                       for (final duration in SearchDuration.values)
                         if (duration != SearchDuration.any)
                           _choice(
-                            _durationLabel(duration),
+                            _durationLabel(context, duration),
                             _filters.duration == duration,
                             () => setState(() {
                               _filters = _filters.copyWith(
@@ -111,11 +115,11 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                     ],
                   ),
                   _group(
-                    'Features',
+                    context.tr('features'),
                     children: [
                       for (final feature in SearchFeature.values)
                         _choice(
-                          _featureLabel(feature),
+                          _featureLabel(context, feature),
                           _filters.features.contains(feature),
                           () {
                             final next = {..._filters.features};
@@ -138,7 +142,7 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                   TextButton(
                     onPressed: () =>
                         setState(() => _filters = const SearchFilterOptions()),
-                    child: const Text('Reset'),
+                    child: Text(context.tr('reset')),
                   ),
                   const Spacer(),
                   FilledButton(
@@ -147,9 +151,9 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                       foregroundColor: Colors.black,
                     ),
                     onPressed: () => Navigator.pop(context, _filters),
-                    child: const Text(
-                      'Apply',
-                      style: TextStyle(fontWeight: FontWeight.w700),
+                    child: Text(
+                      context.tr('apply'),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ),
                 ],
@@ -204,50 +208,50 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
   }
 }
 
-String _sortLabel(SearchSort sort) {
+String _sortLabel(BuildContext context, SearchSort sort) {
   return switch (sort) {
-    SearchSort.relevance => 'Relevance',
-    SearchSort.uploadDate => 'Upload date',
-    SearchSort.viewCount => 'View count',
-    SearchSort.rating => 'Rating',
+    SearchSort.relevance => context.tr('relevance'),
+    SearchSort.uploadDate => context.tr('uploadDate'),
+    SearchSort.viewCount => context.tr('viewCount'),
+    SearchSort.rating => context.tr('rating'),
   };
 }
 
-String _typeLabel(SearchTypeFilter type) {
+String _typeLabel(BuildContext context, SearchTypeFilter type) {
   return switch (type) {
-    SearchTypeFilter.all => 'All',
-    SearchTypeFilter.video => 'Video',
-    SearchTypeFilter.channel => 'Channel',
-    SearchTypeFilter.playlist => 'Playlist',
-    SearchTypeFilter.shorts => 'Shorts',
+    SearchTypeFilter.all => context.tr('chipAll'),
+    SearchTypeFilter.video => context.tr('video'),
+    SearchTypeFilter.channel => context.tr('channel'),
+    SearchTypeFilter.playlist => context.tr('playlist'),
+    SearchTypeFilter.shorts => context.tr('shorts'),
   };
 }
 
-String _dateLabel(SearchUploadDate date) {
+String _dateLabel(BuildContext context, SearchUploadDate date) {
   return switch (date) {
-    SearchUploadDate.any => 'Any time',
-    SearchUploadDate.lastHour => 'Last hour',
-    SearchUploadDate.today => 'Today',
-    SearchUploadDate.week => 'This week',
-    SearchUploadDate.month => 'This month',
-    SearchUploadDate.year => 'This year',
+    SearchUploadDate.any => context.tr('anyTime'),
+    SearchUploadDate.lastHour => context.tr('lastHour'),
+    SearchUploadDate.today => context.tr('today'),
+    SearchUploadDate.week => context.tr('thisWeek'),
+    SearchUploadDate.month => context.tr('thisMonth'),
+    SearchUploadDate.year => context.tr('thisYear'),
   };
 }
 
-String _durationLabel(SearchDuration duration) {
+String _durationLabel(BuildContext context, SearchDuration duration) {
   return switch (duration) {
-    SearchDuration.any => 'Any duration',
-    SearchDuration.underFour => 'Under 4 minutes',
-    SearchDuration.fourToTwenty => '4–20 minutes',
-    SearchDuration.overTwenty => 'Over 20 minutes',
+    SearchDuration.any => context.tr('duration'),
+    SearchDuration.underFour => context.tr('underFour'),
+    SearchDuration.fourToTwenty => context.tr('fourToTwenty'),
+    SearchDuration.overTwenty => context.tr('overTwenty'),
   };
 }
 
-String _featureLabel(SearchFeature feature) {
+String _featureLabel(BuildContext context, SearchFeature feature) {
   return switch (feature) {
     SearchFeature.fourK => '4K',
     SearchFeature.hd => 'HD',
-    SearchFeature.subtitles => 'Subtitles/CC',
-    SearchFeature.live => 'Live',
+    SearchFeature.subtitles => context.tr('subtitlesCc'),
+    SearchFeature.live => context.tr('chipLive'),
   };
 }

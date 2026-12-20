@@ -1,11 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../controllers/network_controller.dart';
+import '../core/app_nav.dart';
 import '../core/app_scope.dart';
 import '../core/constants.dart';
+import '../core/l10n.dart';
 import '../models/video_model.dart';
 import '../services/settings_service.dart';
+import '../services/stream_extractor_service.dart';
 import 'screens/music_player_screen.dart';
 import 'screens/player_screen.dart';
 
@@ -15,8 +20,9 @@ Future<void> openPlayback(
   bool audioOnly = false,
   List<VideoModel>? queue,
 }) async {
+  if (!await ensureOnline(context)) return;
+  if (!context.mounted) return;
   final services = YStreamScope.of(context);
-  final navigator = Navigator.of(context);
   if (queue != null && queue.length > 1) {
     services.media.setQueue(queue, startId: video.id);
   } else {
@@ -39,37 +45,20 @@ Future<void> openPlayback(
         services.settings.playbackPreference == PlaybackPreference.audioOnly;
     services.media.arm(resolved, audioOnly: playAudio);
     if (!context.mounted) return;
-    navigator.pop();
-    await navigator.push(playbackRoute(playAudio));
+    AppNav.back();
+    await AppNav.playback(playbackPage(playAudio));
   } catch (error) {
     services.media.clearQueue();
     if (!context.mounted) return;
-    navigator.pop();
+    AppNav.back();
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(AppFormat.friendlyError(error))));
   }
 }
 
-PageRouteBuilder<void> playbackRoute(bool audioOnly) {
-  return PageRouteBuilder<void>(
-    transitionDuration: const Duration(milliseconds: 280),
-    reverseTransitionDuration: const Duration(milliseconds: 220),
-    pageBuilder: (context, animation, secondary) => PlaybackStart(
-      child: audioOnly ? const MusicPlayerScreen() : const PlayerScreen(),
-    ),
-    transitionsBuilder: (context, animation, secondary, child) {
-      final curved = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-      );
-      return SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0, 1),
-          end: Offset.zero,
-        ).animate(curved),
-        child: child,
-      );
-    },
+Widget playbackPage(bool audioOnly) {
+  return PlaybackStart(
+    child: audioOnly ? const MusicPlayerScreen() : const PlayerScreen(),
   );
 }
 
@@ -104,7 +93,7 @@ class _PlaybackStartState extends State<PlaybackStart> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(AppFormat.friendlyError(error))));
-      Navigator.of(context).pop();
+      AppNav.back();
     }
   }
 
@@ -112,8 +101,49 @@ class _PlaybackStartState extends State<PlaybackStart> {
   Widget build(BuildContext context) => widget.child;
 }
 
+Future<void> openLocalTrack(
+  BuildContext context,
+  VideoModel track, {
+  List<VideoModel>? queue,
+  bool shuffle = false,
+}) async {
+  final path = track.localPath;
+  final missingFile =
+      !path.startsWith('content:') && !File(path).existsSync();
+  if (path.isEmpty || missingFile) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.tr('songMissing'))),
+    );
+    return;
+  }
+  final uri = path.startsWith('content:') ? Uri.parse(path) : Uri.file(path);
+  final media = YStreamScope.of(context).media;
+  final items = queue == null || queue.isEmpty ? [track] : queue;
+  media.setQueue(items, startId: track.id);
+  if (shuffle && !media.shuffle) media.toggleShuffle();
+  try {
+    await media.play(
+      ResolvedPlayback(
+        video: track,
+        playbackUrl: uri,
+        playbackIncludesAudio: true,
+        audioUrl: uri,
+        qualities: const [],
+      ),
+      audioOnly: true,
+    );
+    if (!context.mounted) return;
+    await AppNav.playback(playbackPage(true));
+  } catch (error) {
+    media.clearQueue();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(AppFormat.friendlyError(error))));
+  }
+}
+
 Future<void> openNowPlaying(BuildContext context) async {
   final media = YStreamScope.of(context).media;
   if (!media.hasMedia) return;
-  await Navigator.of(context).push(playbackRoute(media.audioOnly));
+  await AppNav.playback(playbackPage(media.audioOnly));
 }

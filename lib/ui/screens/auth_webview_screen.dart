@@ -7,8 +7,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
+import '../../core/app_nav.dart';
 import '../../core/app_scope.dart';
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
 import '../../core/crypto_utils.dart';
 import '../../services/auth_service.dart';
 
@@ -96,7 +98,7 @@ class _AuthWebViewScreenState extends State<AuthWebViewScreen> {
       if (cookies == null || !sessionLooksSignedIn(cookies)) {
         if (!automatic) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Finish signing in, then tap Done.')),
+            SnackBar(content: Text(context.tr('finishSignIn'))),
           );
         }
         return;
@@ -113,7 +115,7 @@ class _AuthWebViewScreenState extends State<AuthWebViewScreen> {
         hsid: hsid,
       );
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      AppNav.back(true);
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -131,14 +133,14 @@ class _AuthWebViewScreenState extends State<AuthWebViewScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        title: const Text('Sign in'),
+        title: Text(context.tr('signIn')),
         actions: [
           ValueListenableBuilder<bool>(
             valueListenable: _busy,
             builder: (context, busy, _) {
               return TextButton(
                 onPressed: busy ? null : () => _capture(automatic: false),
-                child: const Text('Done'),
+                child: Text(context.tr('done')),
               );
             },
           ),

@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/constants.dart';
 import '../core/crypto_utils.dart';
+import '../core/getx.dart';
 import '../models/user_profile_model.dart';
 
 class SessionSnapshot {
@@ -26,7 +27,7 @@ class SessionSnapshot {
 }
 
 /// Stores the Google session the user creates inside Y-STREAM's own WebView.
-class AuthService extends ChangeNotifier {
+class AuthService extends GetxController {
   AuthService({FlutterSecureStorage? storage})
     : _storage = storage ?? const FlutterSecureStorage();
 
@@ -64,7 +65,7 @@ class AuthService extends ChangeNotifier {
       _apply(null);
     }
     if (!_snapshot.signedIn) _profile = UserProfileModel.guest;
-    notifyListeners();
+    update();
     if (_snapshot.signedIn) unawaited(refreshProfile());
   }
 
@@ -94,7 +95,7 @@ class AuthService extends ChangeNotifier {
       _writeCookie(AppConstants.hsidStorageKey, resolvedHsid),
     ]);
     _apply(cookieHeader);
-    notifyListeners();
+    update();
     await refreshProfile();
   }
 
@@ -131,7 +132,7 @@ class AuthService extends ChangeNotifier {
       _profile = _snapshot.signedIn
           ? const UserProfileModel(signedIn: true, name: 'Signed in')
           : UserProfileModel.guest;
-      notifyListeners();
+      update();
       return;
     }
     try {
@@ -154,7 +155,7 @@ class AuthService extends ChangeNotifier {
         _profile = const UserProfileModel(signedIn: true, name: 'Signed in');
       }
     }
-    notifyListeners();
+    update();
   }
 
   Future<void> signOut() async {
@@ -184,7 +185,7 @@ class AuthService extends ChangeNotifier {
     }
     _apply(null);
     _profile = UserProfileModel.guest;
-    notifyListeners();
+    update();
   }
 
   Future<String?> readWebViewCookies() async {

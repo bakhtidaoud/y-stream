@@ -1,8 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../controllers/network_controller.dart';
+import '../../core/app_nav.dart';
 import '../../core/app_scope.dart';
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
 import '../../models/playlist_model.dart';
 import '../../models/short_video_model.dart';
 import '../../models/video_model.dart';
@@ -65,6 +68,15 @@ class _ChannelScreenState extends State<ChannelScreen>
   }
 
   Future<void> _load() async {
+    if (!await ensureOnline(context)) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = context.tr('noInternetDot');
+      });
+      return;
+    }
+    if (!mounted) return;
     try {
       final details = await YStreamScope.of(context).search
           .channel(widget.channelId);
@@ -158,15 +170,11 @@ class _ChannelScreenState extends State<ChannelScreen>
     if (!services.auth.isSignedIn) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Sign in to subscribe.'),
+          content: Text(context.tr('signInSubscribe')),
           action: SnackBarAction(
-            label: 'Sign in',
+            label: context.tr('signIn'),
             onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const AuthWebViewScreen(),
-                ),
-              );
+              AppNav.to(const AuthWebViewScreen());
             },
           ),
         ),
@@ -205,7 +213,7 @@ class _ChannelScreenState extends State<ChannelScreen>
           : details == null
           ? Center(
               child: Text(
-                _error ?? 'Channel unavailable',
+                _error ?? context.tr('channelUnavailable'),
                 style: const TextStyle(color: AppColors.textSecondary),
               ),
             )
@@ -243,11 +251,11 @@ class _ChannelScreenState extends State<ChannelScreen>
                       labelColor: Colors.white,
                       unselectedLabelColor: AppColors.textSecondary,
                       dividerColor: AppColors.border,
-                      tabs: const [
-                        Tab(text: 'Videos'),
-                        Tab(text: 'Shorts'),
-                        Tab(text: 'Playlists'),
-                        Tab(text: 'About'),
+                      tabs: [
+                        Tab(text: context.tr('videos')),
+                        Tab(text: context.tr('shorts')),
+                        Tab(text: context.tr('playlists')),
+                        Tab(text: context.tr('about')),
                       ],
                     ),
                   ),
@@ -311,8 +319,10 @@ class _ChannelScreenState extends State<ChannelScreen>
                       ),
                     Text(
                       subs == null
-                          ? 'Channel'
-                          : '${AppFormat.compactCount(subs)} subscribers',
+                          ? context.tr('channel')
+                          : context.tr('subscribers', {
+                              'count': AppFormat.compactCount(subs),
+                            }),
                       style: const TextStyle(color: AppColors.textSecondary),
                     ),
                   ],
@@ -330,7 +340,9 @@ class _ChannelScreenState extends State<ChannelScreen>
               foregroundColor: Colors.white,
               disabledBackgroundColor: AppColors.surface,
             ),
-            child: Text(_subscribed ? 'Subscribed' : 'Subscribe'),
+            child: Text(
+              _subscribed ? context.tr('subscribed') : context.tr('subscribe'),
+            ),
           ),
         ],
       ),
@@ -348,11 +360,11 @@ class _ChannelScreenState extends State<ChannelScreen>
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
           child: Row(
             children: [
-              _sortChip('Latest', !_popularMode, () {
+              _sortChip(context.tr('latest'), !_popularMode, () {
                 setState(() => _popularMode = false);
               }),
               const SizedBox(width: 8),
-              _sortChip('Popular', _popularMode, _loadPopular),
+              _sortChip(context.tr('popular'), _popularMode, _loadPopular),
             ],
           ),
         ),
@@ -362,11 +374,11 @@ class _ChannelScreenState extends State<ChannelScreen>
             child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
           )
         else if (videos.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(24),
+          Padding(
+            padding: const EdgeInsets.all(24),
             child: Text(
-              'No videos',
-              style: TextStyle(color: AppColors.textSecondary),
+              context.tr('noVideos'),
+              style: const TextStyle(color: AppColors.textSecondary),
             ),
           )
         else
@@ -403,7 +415,7 @@ class _ChannelScreenState extends State<ChannelScreen>
     }
     final shorts = _shorts!;
     if (shorts.isEmpty) {
-      return _message(_shortsError ?? 'No shorts');
+      return _message(_shortsError ?? context.tr('noShortsTab'));
     }
     return GridView.builder(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 28),
@@ -418,14 +430,12 @@ class _ChannelScreenState extends State<ChannelScreen>
         final video = shorts[index];
         return GestureDetector(
           onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => ShortsScreen(
-                  items: [
-                    for (final item in shorts) ShortVideoModel.fromVideo(item),
-                  ],
-                  initialIndex: index,
-                ),
+            AppNav.to(
+              ShortsScreen(
+                items: [
+                  for (final item in shorts) ShortVideoModel.fromVideo(item),
+                ],
+                initialIndex: index,
               ),
             );
           },
@@ -463,7 +473,7 @@ class _ChannelScreenState extends State<ChannelScreen>
     }
     final playlists = _playlists!;
     if (playlists.isEmpty) {
-      return _message(_playlistsError ?? 'No playlists');
+      return _message(_playlistsError ?? context.tr('noPlaylists'));
     }
     return ListView.builder(
       padding: const EdgeInsets.only(top: 8, bottom: 28),
@@ -486,16 +496,16 @@ class _ChannelScreenState extends State<ChannelScreen>
             overflow: TextOverflow.ellipsis,
           ),
           subtitle: Text(
-            count == null ? 'Playlist' : '$count videos',
+            count == null
+                ? context.tr('playlist')
+                : context.tr('videosCount', {'count': '$count'}),
             style: const TextStyle(color: AppColors.textSecondary),
           ),
           onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => PlaylistScreen(
-                  playlistId: playlist.id,
-                  title: playlist.title,
-                ),
+            AppNav.to(
+              PlaylistScreen(
+                playlistId: playlist.id,
+                title: playlist.title,
               ),
             );
           },
@@ -508,27 +518,37 @@ class _ChannelScreenState extends State<ChannelScreen>
     final channel = details.channel;
     final stats = <String>[
       if (channel.subscriberCount != null)
-        '${AppFormat.compactCount(channel.subscriberCount)} subscribers',
+        context.tr('subscribers', {
+          'count': AppFormat.compactCount(channel.subscriberCount),
+        }),
       if (details.viewCount != null)
-        '${AppFormat.compactCount(details.viewCount)} views',
-      if (details.joinDate.isNotEmpty) 'Joined ${details.joinDate}',
+        context.tr('views', {
+          'count': AppFormat.compactCount(details.viewCount),
+        }),
+      if (details.joinDate.isNotEmpty)
+        context.tr('joined', {'date': details.joinDate}),
       if (details.country.isNotEmpty) details.country,
     ];
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
-        const Text(
-          'Description',
-          style: TextStyle(fontWeight: FontWeight.w700),
+        Text(
+          context.tr('description'),
+          style: const TextStyle(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 8),
         Text(
-          channel.description.isEmpty ? 'No description' : channel.description,
+          channel.description.isEmpty
+              ? context.tr('noDescription')
+              : channel.description,
           style: const TextStyle(color: AppColors.textSecondary, height: 1.4),
         ),
         if (stats.isNotEmpty) ...[
           const SizedBox(height: 20),
-          const Text('Stats', style: TextStyle(fontWeight: FontWeight.w700)),
+          Text(
+            context.tr('stats'),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 8),
           for (final line in stats)
             Padding(
@@ -541,7 +561,10 @@ class _ChannelScreenState extends State<ChannelScreen>
         ],
         if (details.links.isNotEmpty) ...[
           const SizedBox(height: 16),
-          const Text('Links', style: TextStyle(fontWeight: FontWeight.w700)),
+          Text(
+            context.tr('links'),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 8),
           for (final link in details.links)
             Padding(

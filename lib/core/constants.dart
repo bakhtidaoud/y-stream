@@ -81,6 +81,46 @@ abstract final class AppFormat {
     return '$minutes:$seconds';
   }
 
+  static Duration? parseSpokenDuration(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    if (raw.contains(':')) {
+      final clock = parseClock(raw);
+      if (clock != null) return clock;
+    }
+    int? unit(List<String> names) {
+      final pattern = RegExp(
+        '(${names.join('|')})s?',
+        caseSensitive: false,
+      );
+      final match = RegExp(
+        r'(\d+)\s*' + pattern.pattern,
+        caseSensitive: false,
+      ).firstMatch(raw);
+      return match == null ? null : int.tryParse(match.group(1)!);
+    }
+
+    final hours = unit(['hour', 'heure']);
+    final minutes = unit(['minute']);
+    final seconds = unit(['second', 'seconde']);
+    if (hours == null && minutes == null && seconds == null) return null;
+    return Duration(
+      hours: hours ?? 0,
+      minutes: minutes ?? 0,
+      seconds: seconds ?? 0,
+    );
+  }
+
+  static int? labeledCount(String raw, List<String> labels) {
+    final pattern = RegExp(
+      r'([\d.,]+)\s*([KMB])?\s*(?:' + labels.join('|') + r')',
+      caseSensitive: false,
+    );
+    final match = pattern.firstMatch(raw);
+    if (match == null) return null;
+    final suffix = match.group(2);
+    return parseCompact('${match.group(1)}${suffix ?? ''}');
+  }
+
   static Duration? parseClock(String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
     final parts = raw.trim().split(':');
@@ -173,7 +213,15 @@ abstract final class AppFormat {
     return cleaned.length > 80 ? cleaned.substring(0, 80).trim() : cleaned;
   }
 
-  static const localAudioExtensions = ['.mp3', '.m4a', '.aac', '.ogg', '.wav'];
+  static const localAudioExtensions = [
+    '.mp3',
+    '.m4a',
+    '.aac',
+    '.ogg',
+    '.wav',
+    '.flac',
+    '.opus',
+  ];
 
   static bool isLocalAudioPath(String? path) {
     if (path == null || path.isEmpty) return false;

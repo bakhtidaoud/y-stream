@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/constants.dart';
+import '../core/getx.dart';
 import '../models/video_model.dart';
 import 'settings_service.dart';
 import 'stream_extractor_service.dart';
@@ -26,8 +29,16 @@ Future<void> attachSeparateAudio(Player player, Uri? audio) async {
   }
 }
 
-class MediaSessionController extends ChangeNotifier
+class MediaSessionController extends GetxController
     with WidgetsBindingObserver {
+  var pictureInPicture = false;
+
+  void setPictureInPicture(bool value) {
+    if (pictureInPicture == value) return;
+    pictureInPicture = value;
+    update();
+  }
+
   MediaSessionController({required this._streams, required this._settings}) {
     WidgetsBinding.instance.addObserver(this);
     _observing = true;
@@ -40,6 +51,9 @@ class MediaSessionController extends ChangeNotifier
   VideoController? _videoController;
   ResolvedPlayback? current;
   bool audioOnly = false;
+  int _surfaces = 0;
+
+  bool get surfaceExpanded => _surfaces > 0;
   List<CaptionCue> _cues = const [];
   List<CaptionTrack> captionTracks = const [];
   String? activeCaptionCode;
@@ -52,21 +66,30 @@ class MediaSessionController extends ChangeNotifier
   PlaybackRepeat repeatMode = PlaybackRepeat.off;
   Timer? _sleepTimer;
   StreamSubscription<bool>? _completedSub;
+  StreamSubscription<bool>? _playingSub;
   List<int> _shuffleOrder = const [];
   var _advancing = false;
   var _observing = false;
   ResolvedPlayback? _armed;
   var _armedAudio = false;
+  var _askedNotification = false;
 
   bool get hasMedia => current != null;
 
   bool get hasVideoSource {
     final playback = current;
     if (playback == null) return false;
+    if (playingLocalFile && audioOnly) return false;
     return !AppFormat.isLocalAudioPath(playback.playbackUrl.path);
   }
 
-  bool get playingLocalFile => current?.playbackUrl.isScheme('file') ?? false;
+  bool get playingLocalFile {
+    final playback = current;
+    if (playback == null) return false;
+    if (playback.video.localPath.isNotEmpty) return true;
+    return playback.playbackUrl.isScheme('file') ||
+        playback.playbackUrl.isScheme('content');
+  }
 
   Player get player {
     _ensure();
@@ -78,12 +101,30 @@ class MediaSessionController extends ChangeNotifier
     return _videoController!;
   }
 
+  void attachSurface() {
+    _surfaces++;
+    _notifySurface();
+  }
+
+  void detachSurface() {
+    if (_surfaces == 0) return;
+    _surfaces--;
+    _notifySurface();
+  }
+
+  void _notifySurface() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (isClosed) return;
+      update();
+    });
+  }
+
   void arm(ResolvedPlayback playback, {required bool audioOnly}) {
     _armed = playback;
     _armedAudio = audioOnly;
     current = playback;
     this.audioOnly = audioOnly;
-    notifyListeners();
+    update();
   }
 
   Future<bool> consumeArmed() async {
@@ -117,14 +158,12 @@ class MediaSessionController extends ChangeNotifier
     required bool audioOnly,
   }) async {
     _ensure();
-    if (audioOnly && playback.playbackUrl.isScheme('file')) {
-      final path = playback.playbackUrl.toFilePath();
-      if (AppFormat.isLocalAudioPath(path)) {
-        try {
-          await _ensureLocalQueue(playback, path);
-        } catch (error) {
-          debugPrint('Local queue scan skipped: $error');
-        }
+    final localKey = _localKey(playback);
+    if (audioOnly && localKey != null) {
+      try {
+        await _ensureLocalQueue(playback, localKey);
+      } catch (error) {
+        debugPrint('Local queue scan skipped: $error');
       }
     }
     current = playback;
@@ -137,19 +176,31 @@ class MediaSessionController extends ChangeNotifier
     final url = audioOnly
         ? (playback.audioUrl ?? playback.playbackUrl)
         : playback.playbackUrl;
-    if (!url.isScheme('file') && url.host.isEmpty) {
+    if (!url.isScheme('file') &&
+        !url.isScheme('content') &&
+        url.host.isEmpty) {
       throw StateError('This video cannot be played right now.');
     }
-    notifyListeners();
+    update();
     await player.open(
-      Media(url.toString(), httpHeaders: AppConstants.streamHeaders),
+      Media(
+        url.toString(),
+        httpHeaders: url.isScheme('file') || url.isScheme('content')
+            ? const {}
+            : AppConstants.streamHeaders,
+      ),
     );
     if (!audioOnly && !playback.playbackIncludesAudio) {
       await attachSeparateAudio(player, playback.audioUrl);
     }
     _advancing = false;
     if (playbackRate != 1) await player.setRate(playbackRate);
-    if (playback.playbackUrl.isScheme('file')) return;
+    await _syncNotification();
+    if (playback.playbackUrl.isScheme('file') ||
+        playback.playbackUrl.isScheme('content') ||
+        playback.video.localPath.isNotEmpty) {
+      return;
+    }
     final videoId = playback.video.id;
     try {
       final tracks = await _streams.captionTracks(videoId);
@@ -168,7 +219,7 @@ class MediaSessionController extends ChangeNotifier
         _cues = await _streams.loadCaptions(videoId, language: match.code);
       }
       if (current?.video.id != videoId) return;
-      notifyListeners();
+      update();
     } catch (error) {
       debugPrint('Caption load skipped: $error');
     }
@@ -181,7 +232,9 @@ class MediaSessionController extends ChangeNotifier
     Uri? companionAudio,
   }) async {
     _ensure();
-    if (!url.isScheme('file') && url.host.isEmpty) {
+    if (!url.isScheme('file') &&
+        !url.isScheme('content') &&
+        url.host.isEmpty) {
       throw StateError('This video cannot be played right now.');
     }
     this.audioOnly = audioOnly;
@@ -199,7 +252,8 @@ class MediaSessionController extends ChangeNotifier
     if (resume > Duration.zero) await player.seek(resume);
     if (playbackRate != 1) await player.setRate(playbackRate);
     if (!wasPlaying) await player.pause();
-    notifyListeners();
+    update();
+    await _syncNotification();
   }
 
   Future<void> setPresentation({required bool audioOnly}) async {
@@ -283,7 +337,7 @@ class MediaSessionController extends ChangeNotifier
     if (queueIndex >= queue.length) queueIndex = queue.length - 1;
     _shuffleOrder = const [];
     if (shuffle) _ensureShuffleOrder();
-    notifyListeners();
+    update();
     if (removingCurrent) unawaited(playQueueIndex(queueIndex));
   }
 
@@ -302,14 +356,14 @@ class MediaSessionController extends ChangeNotifier
     queueIndex = nextIndex < 0 ? 0 : nextIndex;
     _shuffleOrder = const [];
     if (shuffle) _ensureShuffleOrder();
-    notifyListeners();
+    update();
   }
 
   void toggleShuffle() {
     shuffle = !shuffle;
     _shuffleOrder = const [];
     if (shuffle) _ensureShuffleOrder();
-    notifyListeners();
+    update();
   }
 
   void cycleRepeat() {
@@ -318,7 +372,7 @@ class MediaSessionController extends ChangeNotifier
       PlaybackRepeat.all => PlaybackRepeat.one,
       PlaybackRepeat.one => PlaybackRepeat.off,
     };
-    notifyListeners();
+    update();
   }
 
   Future<void> setCaptions(String? languageCode) async {
@@ -327,7 +381,7 @@ class MediaSessionController extends ChangeNotifier
     activeCaptionCode = languageCode;
     if (languageCode == null || languageCode.isEmpty) {
       _cues = const [];
-      notifyListeners();
+      update();
       return;
     }
     try {
@@ -337,7 +391,7 @@ class MediaSessionController extends ChangeNotifier
       _cues = const [];
     }
     if (current?.video.id != videoId) return;
-    notifyListeners();
+    update();
   }
 
   String? get sleepLabel {
@@ -354,7 +408,7 @@ class MediaSessionController extends ChangeNotifier
   Future<void> setPlaybackRate(double value) async {
     playbackRate = value;
     if (_player != null) await _player!.setRate(value);
-    notifyListeners();
+    update();
   }
 
   void setSleep(Duration? length, {bool endOfVideo = false}) {
@@ -376,16 +430,16 @@ class MediaSessionController extends ChangeNotifier
         } else {
           sleepRemaining = next;
         }
-        notifyListeners();
+        update();
       });
     }
-    notifyListeners();
+    update();
   }
 
   bool takeSleepAtEnd() {
     if (!sleepAtEnd) return false;
     sleepAtEnd = false;
-    notifyListeners();
+    update();
     return true;
   }
 
@@ -395,10 +449,27 @@ class MediaSessionController extends ChangeNotifier
 
   Future<void> toggle() async {
     await _player?.playOrPause();
+    await _syncNotification();
   }
 
   Future<void> pause() async {
     await _player?.pause();
+    await _syncNotification();
+  }
+
+  Future<void> handleNotificationAction(String action) async {
+    switch (action) {
+      case 'playPause':
+        await toggle();
+      case 'next':
+        await skipNext();
+        await _syncNotification();
+      case 'previous':
+        await skipPrevious();
+        await _syncNotification();
+      case 'stop':
+        await close();
+    }
   }
 
   Future<void> seek(Duration position) async {
@@ -411,7 +482,7 @@ class MediaSessionController extends ChangeNotifier
     queueIndex = index < 0 ? 0 : index;
     _shuffleOrder = const [];
     if (shuffle) _ensureShuffleOrder();
-    notifyListeners();
+    update();
   }
 
   void clearQueue() {
@@ -419,7 +490,7 @@ class MediaSessionController extends ChangeNotifier
     queue = const [];
     queueIndex = 0;
     _shuffleOrder = const [];
-    notifyListeners();
+    update();
   }
 
   Future<void> close() async {
@@ -433,6 +504,7 @@ class MediaSessionController extends ChangeNotifier
     _shuffleOrder = const [];
     current = null;
     audioOnly = false;
+    _surfaces = 0;
     _armed = null;
     queue = const [];
     queueIndex = 0;
@@ -440,7 +512,8 @@ class MediaSessionController extends ChangeNotifier
     captionTracks = const [];
     activeCaptionCode = null;
     await _player?.stop();
-    notifyListeners();
+    await _hideNotification();
+    update();
   }
 
   String? cueAt(Duration position) {
@@ -461,6 +534,9 @@ class MediaSessionController extends ChangeNotifier
     _sleepTimer = null;
     await _completedSub?.cancel();
     _completedSub = null;
+    await _playingSub?.cancel();
+    _playingSub = null;
+    await _hideNotification();
     final player = _player;
     _player = null;
     _videoController = null;
@@ -470,9 +546,16 @@ class MediaSessionController extends ChangeNotifier
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final player = _player;
-    if (player == null || current == null || _settings.backgroundAudio) return;
-    if (state == AppLifecycleState.paused && player.state.playing) {
-      unawaited(pause());
+    if (player == null || current == null) return;
+    if (!_settings.backgroundAudio) {
+      if (state == AppLifecycleState.paused && player.state.playing) {
+        unawaited(pause());
+      }
+      return;
+    }
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      unawaited(_syncNotification());
     }
   }
 
@@ -489,6 +572,43 @@ class MediaSessionController extends ChangeNotifier
     _completedSub = player.stream.completed.listen((done) {
       if (done) unawaited(_onCompleted());
     });
+    _playingSub = player.stream.playing.listen((_) {
+      unawaited(_syncNotification());
+    });
+  }
+
+  Future<void> _syncNotification() async {
+    final playback = current;
+    final player = _player;
+    if (playback == null || player == null) {
+      await _hideNotification();
+      return;
+    }
+    if (!Platform.isAndroid) return;
+    try {
+      if (!_askedNotification) {
+        _askedNotification = true;
+        await Permission.notification.request();
+      }
+      await const MethodChannel(AppConstants.sessionChannel)
+          .invokeMethod<void>('showPlayback', {
+            'title': playback.video.title,
+            'author': playback.video.author,
+            'playing': player.state.playing,
+          });
+    } catch (error) {
+      debugPrint('Playback notification skipped: $error');
+    }
+  }
+
+  Future<void> _hideNotification() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await const MethodChannel(AppConstants.sessionChannel)
+          .invokeMethod<void>('hidePlayback');
+    } catch (error) {
+      debugPrint('Playback notification hide skipped: $error');
+    }
   }
 
   Future<void> _onCompleted() async {
@@ -587,7 +707,7 @@ class MediaSessionController extends ChangeNotifier
         if (queueIndex >= queue.length) queueIndex = queue.length - 1;
         _shuffleOrder = const [];
         if (shuffle && queue.isNotEmpty) _ensureShuffleOrder();
-        notifyListeners();
+        update();
         if (queue.isEmpty) {
           await close();
           return;
@@ -617,16 +737,14 @@ class MediaSessionController extends ChangeNotifier
   }
 
   Future<void> _ensureLocalQueue(ResolvedPlayback playback, String path) async {
-    final alreadyLocal =
-        queue.isNotEmpty && queue.every((item) => item.localPath.isNotEmpty);
-    if (alreadyLocal) {
-      final existing = queue.indexWhere(
-        (item) => _samePath(item.localPath, path),
-      );
-      if (existing >= 0) {
-        queueIndex = existing;
-        return;
-      }
+    final existing = queue.indexWhere(
+      (item) =>
+          item.localPath.isNotEmpty &&
+          (_samePath(item.localPath, path) || item.id == playback.video.id),
+    );
+    if (existing >= 0) {
+      queueIndex = existing;
+      return;
     }
     final files = await _scanLocalAudio();
     final tracks = <VideoModel>[];
@@ -688,10 +806,13 @@ class MediaSessionController extends ChangeNotifier
   }
 
   int _indexForPlayback(ResolvedPlayback playback) {
-    if (playback.playbackUrl.isScheme('file')) {
-      final path = playback.playbackUrl.toFilePath();
+    final localKey = _localKey(playback);
+    if (localKey != null) {
       final local = queue.indexWhere(
-        (item) => item.localPath.isNotEmpty && _samePath(item.localPath, path),
+        (item) =>
+            item.localPath.isNotEmpty &&
+            (_samePath(item.localPath, localKey) ||
+                item.id == playback.video.id),
       );
       if (local >= 0) return local;
     }
@@ -705,7 +826,19 @@ class MediaSessionController extends ChangeNotifier
     return a.id == b.id && a.localPath == b.localPath;
   }
 
+  String? _localKey(ResolvedPlayback playback) {
+    if (playback.video.localPath.isNotEmpty) return playback.video.localPath;
+    if (playback.playbackUrl.isScheme('file')) {
+      return playback.playbackUrl.toFilePath();
+    }
+    if (playback.playbackUrl.isScheme('content')) {
+      return playback.playbackUrl.toString();
+    }
+    return null;
+  }
+
   bool _samePath(String a, String b) {
+    if (a.startsWith('content:') || b.startsWith('content:')) return a == b;
     return File(a).absolute.path.toLowerCase() ==
         File(b).absolute.path.toLowerCase();
   }

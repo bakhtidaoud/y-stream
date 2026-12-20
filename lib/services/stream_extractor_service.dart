@@ -91,6 +91,26 @@ class StreamExtractorService {
   final YoutubeExplode _yt;
   final SessionYoutubeClient _http;
   final String? Function() _sessionCookie;
+  Future<void>? _visitorLoad;
+  String? _visitorData;
+
+  /// iOS Studio client. It returns direct stream addresses without a signature.
+  static final _producer = YoutubeApiClient({
+    'context': {
+      'client': {
+        'clientName': 'IOS_PRODUCER',
+        'clientVersion': '0.147.945',
+        'deviceMake': 'Apple',
+        'deviceModel': 'iPhone16,2',
+        'userAgent':
+            'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+        'osName': 'iPhone',
+        'osVersion': '18.3.2.22D82',
+        'hl': 'en',
+        'gl': 'US',
+      },
+    },
+  }, 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false');
 
   void _applySession() {
     _http.sessionCookie = _sessionCookie();
@@ -617,7 +637,42 @@ class StreamExtractorService {
     }
   }
 
+  Future<void> _ensureVisitor() {
+    final pending = _visitorLoad;
+    if (pending != null) return pending;
+    final load = _loadVisitor();
+    _visitorLoad = load;
+    return load;
+  }
+
+  Future<void> _loadVisitor() async {
+    try {
+      final response = await http
+          .get(
+            Uri.parse('https://www.youtube.com/'),
+            headers: {
+              'User-Agent':
+                  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+              'Accept-Language': 'en',
+            },
+          )
+          .timeout(const Duration(seconds: 12));
+      final visitor = RegExp(
+        r'"VISITOR_DATA":"([^"]+)"',
+      ).firstMatch(response.body)?.group(1);
+      if (visitor == null || visitor.isEmpty) {
+        _visitorLoad = null;
+        return;
+      }
+      _visitorData = visitor;
+    } catch (error) {
+      _visitorLoad = null;
+      debugPrint('Visitor data skipped: $error');
+    }
+  }
+
   Future<StreamManifest> _loadManifest(String videoId) async {
+    await _ensureVisitor();
     final previous = _http.attachSession;
     _http.attachSession = false;
     StreamManifest? manifest;
@@ -635,14 +690,32 @@ class StreamExtractorService {
 
   Future<StreamManifest?> _raceManifest(String videoId) async {
     final first = await Future.wait([
-      _manifest(videoId, YoutubeApiClient.ios, watchPage: false),
-      _manifest(videoId, YoutubeApiClient.androidSdkless, watchPage: false),
+      _manifest(videoId, _clientWithVisitor(_producer), watchPage: false),
+      _manifest(
+        videoId,
+        _clientWithVisitor(YoutubeApiClient.ios),
+        watchPage: false,
+      ),
+      _manifest(
+        videoId,
+        _clientWithVisitor(YoutubeApiClient.androidSdkless),
+        watchPage: false,
+      ),
     ]);
     if (first[0] != null) return first[0];
     if (first[1] != null) return first[1];
+    if (first[2] != null) return first[2];
     final later = await Future.wait([
-      _manifest(videoId, YoutubeApiClient.tv, watchPage: true),
-      _manifest(videoId, YoutubeApiClient.androidVr, watchPage: false),
+      _manifest(
+        videoId,
+        _clientWithVisitor(YoutubeApiClient.tv),
+        watchPage: true,
+      ),
+      _manifest(
+        videoId,
+        _clientWithVisitor(YoutubeApiClient.androidVr),
+        watchPage: false,
+      ),
     ]);
     if (later[0] != null) return later[0];
     if (later[1] != null) return later[1];
@@ -718,6 +791,29 @@ class StreamExtractorService {
     if (mime.contains('webm')) return 'webm';
     if (mime.contains('3gpp')) return '3gp';
     return 'mp4';
+  }
+
+  YoutubeApiClient _clientWithVisitor(YoutubeApiClient source) {
+    final visitor = _visitorData;
+    if (visitor == null || visitor.isEmpty) return source;
+    final payload = _cloneMap(source.payload);
+    final context = payload['context'];
+    if (context is Map<String, dynamic>) {
+      final client = context['client'];
+      if (client is Map<String, dynamic>) client['visitorData'] = visitor;
+    }
+    return YoutubeApiClient(payload, source.apiUrl, headers: source.headers);
+  }
+
+  Map<String, dynamic> _cloneMap(Map source) {
+    return {
+      for (final entry in source.entries)
+        entry.key.toString(): entry.value is Map
+            ? _cloneMap(entry.value as Map)
+            : entry.value is List
+            ? [...entry.value as List]
+            : entry.value,
+    };
   }
 
   Future<StreamManifest?> _manifest(

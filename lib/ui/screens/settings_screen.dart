@@ -2,46 +2,59 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../core/app_nav.dart';
 import '../../core/app_scope.dart';
 import '../../core/constants.dart';
+import '../../core/getx.dart';
+import '../../core/l10n.dart';
 import '../../services/settings_service.dart';
+import 'language_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final settings = YStreamScope.of(context).settings;
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(title: const Text('Settings')),
-      body: ListenableBuilder(
-        listenable: settings,
-        builder: (context, _) {
+      appBar: AppBar(title: Text(context.tr('settings'))),
+      body: GetBuilder<SettingsService>(
+        builder: (settings) {
           return ListView(
             children: [
               ListTile(
-                title: const Text('Default playback'),
-                subtitle: Text(_playbackLabel(settings.playbackPreference)),
+                title: Text(context.tr('language')),
+                subtitle: Text(_languageLabel(context, settings.languageCode)),
+                trailing: const Icon(
+                  Icons.language_rounded,
+                  color: AppColors.cyan,
+                ),
+                onTap: () => AppNav.to(const LanguageScreen(fromSettings: true)),
+              ),
+              ListTile(
+                title: Text(context.tr('defaultPlayback')),
+                subtitle: Text(
+                  _playbackLabel(context, settings.playbackPreference),
+                ),
                 trailing: DropdownButton<PlaybackPreference>(
                   value: settings.playbackPreference,
                   dropdownColor: AppColors.surface,
-                  items: const [
+                  items: [
                     DropdownMenuItem(
                       value: PlaybackPreference.auto,
-                      child: Text('Auto'),
+                      child: Text(context.tr('auto')),
                     ),
                     DropdownMenuItem(
                       value: PlaybackPreference.p1080,
-                      child: Text('1080p'),
+                      child: const Text('1080p'),
                     ),
                     DropdownMenuItem(
                       value: PlaybackPreference.p720,
-                      child: Text('720p'),
+                      child: const Text('720p'),
                     ),
                     DropdownMenuItem(
                       value: PlaybackPreference.audioOnly,
-                      child: Text('Audio only'),
+                      child: Text(context.tr('audioOnly')),
                     ),
                   ],
                   onChanged: (value) {
@@ -50,19 +63,21 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
               ListTile(
-                title: const Text('Default download'),
-                subtitle: Text(_downloadLabel(settings.downloadPreference)),
+                title: Text(context.tr('defaultDownload')),
+                subtitle: Text(
+                  _downloadLabel(context, settings.downloadPreference),
+                ),
                 trailing: DropdownButton<DownloadPreference>(
                   value: settings.downloadPreference,
                   dropdownColor: AppColors.surface,
-                  items: const [
+                  items: [
                     DropdownMenuItem(
                       value: DownloadPreference.bestMp4,
-                      child: Text('Best MP4'),
+                      child: Text(context.tr('bestMp4')),
                     ),
                     DropdownMenuItem(
                       value: DownloadPreference.audioOnly,
-                      child: Text('Audio only'),
+                      child: Text(context.tr('audioOnly')),
                     ),
                   ],
                   onChanged: (value) {
@@ -71,25 +86,35 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
               SwitchListTile(
-                title: const Text('Skip intro and sponsor prompts'),
-                subtitle: const Text(
-                  'Offer a skip button when a chapter marks an intro or sponsor',
-                ),
+                title: Text(context.tr('skipPrompts')),
+                subtitle: Text(context.tr('skipPromptsHint')),
                 value: settings.skipSegmentPrompts,
                 activeThumbColor: AppColors.cyan,
                 onChanged: settings.setSkipSegmentPrompts,
               ),
               ListTile(
-                title: const Text('Captions'),
+                title: Text(context.tr('captions')),
                 subtitle: Text(settings.captionLanguage),
                 trailing: DropdownButton<String>(
                   value: _captionValue(settings.captionLanguage),
                   dropdownColor: AppColors.surface,
-                  items: const [
-                    DropdownMenuItem(value: 'en', child: Text('English')),
-                    DropdownMenuItem(value: 'ar', child: Text('Arabic')),
-                    DropdownMenuItem(value: 'fr', child: Text('French')),
-                    DropdownMenuItem(value: 'es', child: Text('Spanish')),
+                  items: [
+                    DropdownMenuItem(
+                      value: 'en',
+                      child: Text(context.tr('english')),
+                    ),
+                    DropdownMenuItem(
+                      value: 'ar',
+                      child: Text(context.tr('arabic')),
+                    ),
+                    DropdownMenuItem(
+                      value: 'fr',
+                      child: Text(context.tr('french')),
+                    ),
+                    DropdownMenuItem(
+                      value: 'es',
+                      child: Text(context.tr('spanish')),
+                    ),
                   ],
                   onChanged: (value) {
                     if (value != null) settings.setCaptionLanguage(value);
@@ -97,18 +122,16 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
               SwitchListTile(
-                title: const Text('Background audio'),
-                subtitle: const Text(
-                  'Keep playing when the app leaves the foreground',
-                ),
+                title: Text(context.tr('backgroundAudio')),
+                subtitle: Text(context.tr('backgroundAudioHint')),
                 value: settings.backgroundAudio,
                 activeThumbColor: AppColors.cyan,
                 onChanged: settings.setBackgroundAudio,
               ),
               ListTile(
-                title: const Text('Download folder'),
+                title: Text(context.tr('downloadFolder')),
                 subtitle: Text(
-                  settings.downloadDirectory ?? 'App documents / Y-STREAM',
+                  settings.downloadDirectory ?? context.tr('defaultFolder'),
                 ),
                 trailing: const Icon(
                   Icons.folder_open_rounded,
@@ -117,15 +140,13 @@ class SettingsScreen extends StatelessWidget {
                 onTap: () => _pickFolder(context),
               ),
               ListTile(
-                title: const Text('App permissions'),
-                subtitle: const Text('Notifications, audio, and video access'),
+                title: Text(context.tr('appPermissions')),
+                subtitle: Text(context.tr('permissionsHint')),
                 onTap: openAppSettings,
               ),
               ListTile(
-                title: const Text('Log out'),
-                subtitle: const Text(
-                  'Remove the YouTube session stored on this device',
-                ),
+                title: Text(context.tr('logOut')),
+                subtitle: Text(context.tr('logOutHint')),
                 trailing: const Icon(
                   Icons.logout_rounded,
                   color: AppColors.crimson,
@@ -139,19 +160,27 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  String _playbackLabel(PlaybackPreference value) {
-    return switch (value) {
-      PlaybackPreference.auto => 'Auto',
-      PlaybackPreference.p1080 => '1080p',
-      PlaybackPreference.p720 => '720p',
-      PlaybackPreference.audioOnly => 'Audio only',
+  String _languageLabel(BuildContext context, String code) {
+    return switch (code) {
+      'fr' => context.tr('french'),
+      'ar' => context.tr('arabic'),
+      _ => context.tr('english'),
     };
   }
 
-  String _downloadLabel(DownloadPreference value) {
+  String _playbackLabel(BuildContext context, PlaybackPreference value) {
     return switch (value) {
-      DownloadPreference.bestMp4 => 'Best video + audio MP4',
-      DownloadPreference.audioOnly => 'Audio only',
+      PlaybackPreference.auto => context.tr('auto'),
+      PlaybackPreference.p1080 => '1080p',
+      PlaybackPreference.p720 => '720p',
+      PlaybackPreference.audioOnly => context.tr('audioOnly'),
+    };
+  }
+
+  String _downloadLabel(BuildContext context, DownloadPreference value) {
+    return switch (value) {
+      DownloadPreference.bestMp4 => context.tr('bestVideoMp4'),
+      DownloadPreference.audioOnly => context.tr('audioOnly'),
     };
   }
 
@@ -163,7 +192,7 @@ class SettingsScreen extends StatelessWidget {
   Future<void> _pickFolder(BuildContext context) async {
     final settings = YStreamScope.of(context).settings;
     final selected = await FilePickerPlatform.instance.getDirectoryPath(
-      dialogTitle: 'Download folder',
+      dialogTitle: context.tr('downloadFolder'),
     );
     if (selected == null) return;
     await settings.setDownloadDirectory(selected);
@@ -172,27 +201,25 @@ class SettingsScreen extends StatelessWidget {
   Future<void> _logout(BuildContext context) async {
     final auth = YStreamScope.of(context).auth;
     if (!auth.isSignedIn) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('You are not signed in.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('notSignedInSnack'))),
+      );
       return;
     }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: AppColors.surface,
-        title: const Text('Log out'),
-        content: const Text(
-          'This wipes the saved YouTube cookies and session from this device.',
-        ),
+        title: Text(context.tr('logOut')),
+        content: Text(context.tr('logOutBody')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('cancel')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Log out'),
+            child: Text(context.tr('logOut')),
           ),
         ],
       ),
@@ -200,7 +227,8 @@ class SettingsScreen extends StatelessWidget {
     if (confirmed != true || !context.mounted) return;
     await auth.signOut();
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('Signed out')));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(context.tr('signedOut'))));
   }
 }

@@ -107,7 +107,7 @@ class BrowseCache {
     return _update((data) {
       data['downloads'] = [
         for (final task in tasks)
-          if (task.status == DownloadStatus.completed) _downloadJson(task),
+          if (task.status != DownloadStatus.canceled) _downloadJson(task),
       ];
     });
   }
@@ -320,6 +320,9 @@ Map<String, dynamic> _downloadJson(DownloadTaskModel task) {
     'author': task.author,
     'thumbnailUrl': task.thumbnailUrl,
     'outputPath': task.outputPath,
+    'status': task.status.name,
+    'progress': task.progress,
+    'error': task.error,
   };
 }
 
@@ -336,10 +339,19 @@ DownloadTaskModel? _download(Map raw) {
     thumbnailUrl: raw['thumbnailUrl'] is String
         ? raw['thumbnailUrl'] as String
         : '',
-    status: DownloadStatus.completed,
-    progress: 1,
+    status: _downloadStatus(raw['status']),
+    progress: raw['progress'] is num ? (raw['progress'] as num).toDouble() : 1,
     outputPath: raw['outputPath'] is String
         ? raw['outputPath'] as String
         : null,
+    error: raw['error'] is String ? raw['error'] as String : null,
   );
+}
+
+DownloadStatus _downloadStatus(Object? raw) {
+  if (raw is! String) return DownloadStatus.completed;
+  for (final status in DownloadStatus.values) {
+    if (status.name == raw) return status;
+  }
+  return DownloadStatus.completed;
 }

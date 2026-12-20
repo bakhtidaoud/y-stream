@@ -3,8 +3,12 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_nav.dart';
 import '../../core/app_scope.dart';
+import '../../core/getx.dart';
+import '../../services/download_service.dart';
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
 import '../../models/download_task_model.dart';
 import '../../models/video_model.dart';
 import '../../services/stream_extractor_service.dart';
@@ -14,36 +18,48 @@ import '../widgets/empty_state.dart';
 import '../widgets/video_card.dart';
 import 'main_navigation_scaffold.dart';
 
-class DownloadsScreen extends StatelessWidget {
+class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({super.key});
 
   @override
+  State<DownloadsScreen> createState() => _DownloadsScreenState();
+}
+
+class _DownloadsScreenState extends State<DownloadsScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      YStreamScope.of(context).downloads.restoreLocal();
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final downloads = YStreamScope.of(context).downloads;
     return DefaultTabController(
       length: 2,
       child: Column(
         children: [
-          const YStreamHeader(
+          YStreamHeader(
             title: Text(
-              'Downloads',
-              style: TextStyle(fontWeight: FontWeight.w600),
+              context.tr('downloads'),
+              style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
-          const TabBar(
+          TabBar(
             indicatorColor: Colors.white,
             labelColor: Colors.white,
             unselectedLabelColor: AppColors.textSecondary,
             dividerColor: AppColors.border,
             tabs: [
-              Tab(text: 'Active'),
-              Tab(text: 'Completed'),
+              Tab(text: context.tr('active')),
+              Tab(text: context.tr('completed')),
             ],
           ),
           Expanded(
-            child: ListenableBuilder(
-              listenable: downloads,
-              builder: (context, _) {
+            child: GetBuilder<DownloadService>(
+              builder: (downloads) {
                 final active = [
                   for (final task in downloads.tasks)
                     if (task.status != DownloadStatus.completed) task,
@@ -74,17 +90,17 @@ class DownloadsScreen extends StatelessWidget {
                                   onPressed: canPause
                                       ? downloads.pauseAll
                                       : null,
-                                  child: const Text('Pause all'),
+                                  child: Text(context.tr('pauseAll')),
                                 ),
                                 TextButton(
                                   onPressed: canResume
                                       ? downloads.resumeAll
                                       : null,
-                                  child: const Text('Resume all'),
+                                  child: Text(context.tr('resumeAll')),
                                 ),
                                 TextButton(
                                   onPressed: downloads.cancelAll,
-                                  child: const Text('Cancel all'),
+                                  child: Text(context.tr('cancelAll')),
                                 ),
                               ],
                             ),
@@ -93,10 +109,10 @@ class DownloadsScreen extends StatelessWidget {
                           child: _TaskList(
                             tasks: active,
                             completed: false,
-                            empty: const YStreamEmpty(
+                            empty: YStreamEmpty(
                               icon: Icons.download_rounded,
-                              title: 'No active downloads',
-                              message: 'Videos and audio you save will show their progress here.',
+                              title: context.tr('noActiveDownloads'),
+                              message: context.tr('noActiveDownloadsHint'),
                             ),
                           ),
                         ),
@@ -107,9 +123,9 @@ class DownloadsScreen extends StatelessWidget {
                       completed: true,
                       empty: YStreamEmpty(
                         icon: Icons.folder_open_rounded,
-                        title: 'No finished downloads',
-                        message: 'Completed files stay on this device so you can play them offline.',
-                        actionLabel: 'Browse',
+                        title: context.tr('noFinishedDownloads'),
+                        message: context.tr('noFinishedDownloadsHint'),
+                        actionLabel: context.tr('browse'),
                         onAction: () =>
                             MainNavigationScaffold.select(
                               context,
@@ -163,7 +179,8 @@ class _TaskTile extends StatelessWidget {
     final active =
         task.status == DownloadStatus.downloading ||
         task.status == DownloadStatus.muxing ||
-        task.status == DownloadStatus.queued;
+        task.status == DownloadStatus.queued ||
+        task.status == DownloadStatus.paused;
     final speed = task.speedBytesPerSecond <= 0
         ? ''
         : '${AppFormat.bytes(task.speedBytesPerSecond)}/s';
@@ -192,7 +209,7 @@ class _TaskTile extends StatelessWidget {
                 Text(task.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 4),
                 Text(
-                  _label(task, speed),
+                  _label(context, task, speed),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -214,7 +231,7 @@ class _TaskTile extends StatelessWidget {
           if (active) ...[
             if (task.status == DownloadStatus.paused)
               IconButton(
-                tooltip: 'Resume',
+                tooltip: context.tr('resume'),
                 onPressed: () =>
                     YStreamScope.of(context).downloads.resume(task.id),
                 icon: const Icon(Icons.play_arrow_rounded),
@@ -223,30 +240,30 @@ class _TaskTile extends StatelessWidget {
                 task.status == DownloadStatus.muxing ||
                 task.status == DownloadStatus.queued)
               IconButton(
-                tooltip: 'Pause',
+                tooltip: context.tr('pause'),
                 onPressed: () =>
                     YStreamScope.of(context).downloads.pause(task.id),
                 icon: const Icon(Icons.pause_rounded),
               ),
             IconButton(
-              tooltip: 'Cancel',
+              tooltip: context.tr('cancel'),
               onPressed: () =>
                   YStreamScope.of(context).downloads.cancel(task.id),
               icon: const Icon(Icons.close_rounded),
             ),
           ] else if (completed) ...[
             IconButton(
-              tooltip: 'Play',
+              tooltip: context.tr('play'),
               onPressed: () => _play(context),
               icon: const Icon(Icons.play_arrow_rounded, color: AppColors.cyan),
             ),
             IconButton(
-              tooltip: 'Share',
+              tooltip: context.tr('share'),
               onPressed: () => _share(context),
               icon: const Icon(Icons.share_rounded),
             ),
             IconButton(
-              tooltip: 'Delete',
+              tooltip: context.tr('delete'),
               onPressed: () => _delete(context),
               icon: const Icon(Icons.delete_outline_rounded),
             ),
@@ -256,23 +273,34 @@ class _TaskTile extends StatelessWidget {
     );
   }
 
-  String _label(DownloadTaskModel task, String speed) {
+  String _label(BuildContext context, DownloadTaskModel task, String speed) {
     switch (task.status) {
       case DownloadStatus.queued:
-        return 'Queued';
+        return context.tr('queued');
       case DownloadStatus.downloading:
         final amount = AppFormat.bytes(task.receivedBytes);
-        return speed.isEmpty ? 'Downloading $amount' : '$amount · $speed';
+        return speed.isEmpty
+            ? context.tr('downloadingAmount', {'amount': amount})
+            : '$amount · $speed';
       case DownloadStatus.muxing:
-        return speed.isEmpty ? 'Merging audio and video' : 'Merging · $speed';
+        return speed.isEmpty
+            ? context.tr('merging')
+            : context.tr('mergingSpeed', {'speed': speed});
       case DownloadStatus.paused:
-        return 'Paused';
+        return context.tr('paused');
       case DownloadStatus.completed:
-        return _audio(task.outputPath) ? 'Audio' : 'Video';
+        return _audio(task.outputPath)
+            ? context.tr('audio')
+            : context.tr('video');
       case DownloadStatus.failed:
-        return task.error ?? 'Failed';
+        final error = task.error;
+        if (error == null || error.isEmpty) return context.tr('failed');
+        if (error == 'Download interrupted') {
+          return context.tr('downloadInterrupted');
+        }
+        return error;
       case DownloadStatus.canceled:
-        return 'Canceled';
+        return context.tr('canceled');
     }
   }
 
@@ -280,7 +308,7 @@ class _TaskTile extends StatelessWidget {
     final path = task.outputPath;
     if (path == null || !File(path).existsSync()) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('That file is no longer on disk.')),
+        SnackBar(content: Text(context.tr('fileMissing'))),
       );
       return;
     }
@@ -302,7 +330,7 @@ class _TaskTile extends StatelessWidget {
     );
     await services.media.play(playback, audioOnly: audio);
     if (!context.mounted) return;
-    await Navigator.of(context).push(playbackRoute(audio));
+    await AppNav.playback(playbackPage(audio));
   }
 
   Future<void> _share(BuildContext context) async {
@@ -324,16 +352,16 @@ class _TaskTile extends StatelessWidget {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: AppColors.surface,
-        title: const Text('Delete download'),
-        content: const Text('Remove this file from the device?'),
+        title: Text(context.tr('deleteDownload')),
+        content: Text(context.tr('deleteDownloadHint')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('cancel')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
+            child: Text(context.tr('delete')),
           ),
         ],
       ),

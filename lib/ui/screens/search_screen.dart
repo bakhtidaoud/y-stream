@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../controllers/network_controller.dart';
+import '../../core/app_nav.dart';
 import '../../core/app_scope.dart';
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
 import '../../models/channel_model.dart';
 import '../../models/playlist_model.dart';
 import '../../models/short_video_model.dart';
@@ -101,6 +104,15 @@ class _SearchScreenState extends State<SearchScreen> {
       _hits = const [];
       _continuation = null;
     });
+    if (!await ensureOnline(context)) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = context.tr('noInternetDot');
+      });
+      return;
+    }
+    if (!mounted) return;
     final search = YStreamScope.of(context).search;
     final history = await search.addHistory(query);
     if (!mounted) return;
@@ -187,13 +199,13 @@ class _SearchScreenState extends State<SearchScreen> {
               child: Row(
                 children: [
                   IconButton(
-                    tooltip: 'Back',
-                    onPressed: () => Navigator.of(context).maybePop(),
+                    tooltip: context.tr('back'),
+                    onPressed: AppNav.back,
                     icon: const Icon(Icons.arrow_back_rounded),
                   ),
                   Expanded(child: _field()),
                   IconButton(
-                    tooltip: 'Filters',
+                    tooltip: context.tr('filters'),
                     onPressed: _openFilters,
                     icon: Badge(
                       isLabelVisible: !_filters.isDefault,
@@ -222,7 +234,7 @@ class _SearchScreenState extends State<SearchScreen> {
       textInputAction: TextInputAction.search,
       style: const TextStyle(color: AppColors.textPrimary),
       decoration: InputDecoration(
-        hintText: 'Search YouTube',
+        hintText: context.tr('searchYoutube'),
         hintStyle: const TextStyle(color: AppColors.textMuted),
         filled: true,
         fillColor: const Color(0xFF272727),
@@ -235,7 +247,7 @@ class _SearchScreenState extends State<SearchScreen> {
         suffixIcon: _query.text.isEmpty
             ? null
             : IconButton(
-                tooltip: 'Clear',
+                tooltip: context.tr('clear'),
                 onPressed: _clearQuery,
                 icon: const Icon(Icons.close_rounded),
               ),
@@ -257,9 +269,9 @@ class _SearchScreenState extends State<SearchScreen> {
       final offline = ystreamLooksOffline(_error!);
       return YStreamEmpty(
         icon: offline ? Icons.wifi_off_rounded : Icons.error_outline_rounded,
-        title: offline ? 'You\'re offline' : 'Search failed',
+        title: offline ? context.tr('offline') : context.tr('searchFailed'),
         message: _error!,
-        actionLabel: 'Try again',
+        actionLabel: context.tr('tryAgain'),
         onAction: () => _submit(_query.text),
       );
     }
@@ -267,10 +279,9 @@ class _SearchScreenState extends State<SearchScreen> {
       if (_hits.isEmpty) {
         return YStreamEmpty(
           icon: Icons.search_off_rounded,
-          title: 'No results',
-          message:
-              'Nothing matched that search. Try a different word or filter.',
-          actionLabel: 'New search',
+          title: context.tr('noResults'),
+          message: context.tr('noResultsHint'),
+          actionLabel: context.tr('newSearch'),
           onAction: _clearQuery,
         );
       }
@@ -313,10 +324,9 @@ class _SearchScreenState extends State<SearchScreen> {
     if (history.isEmpty && suggestions.isEmpty) {
       return YStreamEmpty(
         icon: Icons.history_rounded,
-        title: 'No recent searches',
-        message:
-            'Videos, channels, and playlists you look up will be listed here.',
-        actionLabel: 'Search',
+        title: context.tr('noRecentSearches'),
+        message: context.tr('noRecentSearchesHint'),
+        actionLabel: context.tr('search'),
         onAction: _focus.requestFocus,
       );
     }
@@ -328,10 +338,10 @@ class _SearchScreenState extends State<SearchScreen> {
             padding: const EdgeInsets.fromLTRB(20, 8, 8, 4),
             child: Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Recent',
-                    style: TextStyle(
+                    context.tr('recent'),
+                    style: const TextStyle(
                       color: AppColors.textSecondary,
                       fontWeight: FontWeight.w700,
                     ),
@@ -339,7 +349,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
                 TextButton(
                   onPressed: _clearHistory,
-                  child: const Text('Clear all'),
+                  child: Text(context.tr('clearAll')),
                 ),
               ],
             ),
@@ -352,7 +362,7 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
               title: Text(item),
               trailing: IconButton(
-                tooltip: 'Remove',
+                tooltip: context.tr('remove'),
                 onPressed: () => _removeHistory(item),
                 icon: const Icon(Icons.close_rounded, size: 18),
               ),
@@ -409,12 +419,10 @@ class _SearchScreenState extends State<SearchScreen> {
       case SearchHitKind.playlist:
         return _PlaylistCard(
           playlist: hit.playlist!,
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => PlaylistScreen(
-                playlistId: hit.playlist!.id,
-                title: hit.playlist!.title,
-              ),
+          onTap: () => AppNav.to(
+            PlaylistScreen(
+              playlistId: hit.playlist!.id,
+              title: hit.playlist!.title,
             ),
           ),
         );
@@ -434,20 +442,12 @@ class _SearchScreenState extends State<SearchScreen> {
         break;
       }
     }
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => ShortsScreen(items: shorts, initialIndex: index),
-      ),
-    );
+    AppNav.to(ShortsScreen(items: shorts, initialIndex: index));
   }
 
   void _openChannel(String id, String title) {
     if (id.isEmpty) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => ChannelScreen(channelId: id, title: title),
-      ),
-    );
+    AppNav.to(ChannelScreen(channelId: id, title: title));
   }
 }
 
@@ -471,7 +471,9 @@ class _ShortRow extends StatelessWidget {
       ),
       title: Text(video.title, maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: Text(
-        video.author.isEmpty ? 'Shorts' : '${video.author} · Shorts',
+        video.author.isEmpty
+            ? context.tr('shorts')
+            : '${video.author} · ${context.tr('shorts')}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(color: AppColors.textSecondary),
@@ -503,8 +505,10 @@ class _ChannelRow extends StatelessWidget {
       title: Text(channel.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         subs == null || subs <= 0
-            ? 'Channel'
-            : '${AppFormat.compactCount(subs)} subscribers',
+            ? context.tr('channel')
+            : context.tr('subscribers', {
+                'count': AppFormat.compactCount(subs),
+              }),
         style: const TextStyle(color: AppColors.textSecondary),
       ),
       trailing: const Icon(
@@ -557,8 +561,11 @@ class _PlaylistCard extends StatelessWidget {
                       const SizedBox(height: 6),
                       Text(
                         count == null
-                            ? 'Playlist'
-                            : '$count video${count == 1 ? '' : 's'}',
+                            ? context.tr('playlist')
+                            : context.tr(
+                                count == 1 ? 'videoCountOne' : 'videosCount',
+                                {'count': '$count'},
+                              ),
                         style: const TextStyle(color: AppColors.textSecondary),
                       ),
                     ],

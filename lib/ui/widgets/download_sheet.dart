@@ -3,6 +3,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../core/app_scope.dart';
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
 import '../../models/video_model.dart';
 import '../../services/stream_extractor_service.dart';
 
@@ -118,7 +119,9 @@ class _DownloadSheetState extends State<_DownloadSheet> {
               child: options.isEmpty
                   ? Center(
                       child: Text(
-                        _audio ? 'No audio formats' : 'No video formats',
+                        _audio
+                            ? context.tr('noAudioFormats')
+                            : context.tr('noVideoFormats'),
                         style: const TextStyle(color: AppColors.textSecondary),
                       ),
                     )
@@ -167,13 +170,13 @@ class _ModeSwitch extends StatelessWidget {
       child: Row(
         children: [
           _ModeButton(
-            label: 'Video',
+            label: context.tr('video'),
             icon: Icons.smart_display_outlined,
             selected: !audio,
             onTap: () => onChanged(false),
           ),
           _ModeButton(
-            label: 'Audio',
+            label: context.tr('audio'),
             icon: Icons.graphic_eq_rounded,
             selected: audio,
             onTap: () => onChanged(true),
@@ -240,7 +243,7 @@ class _QualityTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final detail = option.detail.isEmpty
-        ? (audio ? 'Audio' : 'with audio')
+        ? (audio ? context.tr('audio') : context.tr('withAudio'))
         : option.detail;
     return Material(
       color: AppColors.background,

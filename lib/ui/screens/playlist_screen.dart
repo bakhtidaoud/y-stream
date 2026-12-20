@@ -2,8 +2,10 @@ import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../controllers/network_controller.dart';
 import '../../core/app_scope.dart';
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
 import '../../models/video_model.dart';
 import '../../services/search_service.dart';
 import '../../services/settings_service.dart';
@@ -36,6 +38,15 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
   }
 
   Future<void> _load() async {
+    if (!await ensureOnline(context)) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = context.tr('noInternetDot');
+      });
+      return;
+    }
+    if (!mounted) return;
     try {
       final details = await YStreamScope.of(context).search
           .playlist(widget.playlistId);
@@ -64,7 +75,11 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _downloadingAll = true);
     messenger.showSnackBar(
-      SnackBar(content: Text('Queuing ${videos.length} downloads')),
+      SnackBar(
+        content: Text(
+          context.tr('queuingDownloads', {'count': '${videos.length}'}),
+        ),
+      ),
     );
     var failed = 0;
     for (final video in videos) {
@@ -87,7 +102,9 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
     setState(() => _downloadingAll = false);
     if (failed > 0) {
       messenger.showSnackBar(
-        SnackBar(content: Text('$failed downloads could not start')),
+        SnackBar(
+          content: Text(context.tr('downloadsFailed', {'count': '$failed'})),
+        ),
       );
     }
   }
@@ -108,7 +125,9 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            audioOnly ? 'Audio download started' : 'Video download started',
+            audioOnly
+                ? context.tr('audioDownloadStarted')
+                : context.tr('videoDownloadStarted'),
           ),
         ),
       );
@@ -130,14 +149,14 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       backgroundColor: AppColors.background,
       appBar: AppBar(
         backgroundColor: AppColors.background,
-        title: Text(title.isEmpty ? 'Playlist' : title),
+        title: Text(title.isEmpty ? context.tr('playlist') : title),
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : details == null
           ? Center(
               child: Text(
-                _error ?? 'Playlist unavailable',
+                _error ?? context.tr('playlistUnavailable'),
                 style: const TextStyle(color: AppColors.textSecondary),
               ),
             )
@@ -181,7 +200,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      title.isEmpty ? 'Playlist' : title,
+                      title.isEmpty ? context.tr('playlist') : title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.headlineSmall
@@ -200,7 +219,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                       ),
                     const SizedBox(height: 4),
                     Text(
-                      '$count videos',
+                      context.tr('videosCount', {'count': '$count'}),
                       style: const TextStyle(color: AppColors.textSecondary),
                     ),
                     const SizedBox(height: 12),
@@ -216,7 +235,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                               foregroundColor: Colors.white,
                             ),
                             icon: const Icon(Icons.play_arrow_rounded),
-                            label: const Text('Play All'),
+                            label: Text(context.tr('playAll')),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -231,7 +250,9 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                             ),
                             icon: const Icon(Icons.download_rounded),
                             label: Text(
-                              _downloadingAll ? 'Queuing' : 'Download All',
+                              _downloadingAll
+                                  ? context.tr('queuing')
+                                  : context.tr('downloadAll'),
                             ),
                           ),
                         ),
@@ -274,12 +295,18 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
               style: const TextStyle(color: AppColors.textSecondary),
             ),
       trailing: PopupMenuButton<String>(
-        tooltip: 'Download',
+        tooltip: context.tr('download'),
         enabled: _busyId != video.id,
         onSelected: (action) => _downloadOne(video, action == 'audio'),
-        itemBuilder: (context) => const [
-          PopupMenuItem(value: 'video', child: Text('Download Video')),
-          PopupMenuItem(value: 'audio', child: Text('Download Audio')),
+        itemBuilder: (context) => [
+          PopupMenuItem(
+            value: 'video',
+            child: Text(context.tr('downloadVideo')),
+          ),
+          PopupMenuItem(
+            value: 'audio',
+            child: Text(context.tr('downloadAudio')),
+          ),
         ],
       ),
       onTap: () => openPlayback(context, video, queue: videos),

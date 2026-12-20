@@ -1,8 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_nav.dart';
 import '../../core/constants.dart';
+import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import '../screens/local_music_screen.dart';
 import '../screens/main_navigation_scaffold.dart';
 import '../screens/settings_screen.dart';
 
@@ -26,19 +29,22 @@ class YStreamHeader extends StatelessWidget {
           children: [
             Builder(
               builder: (context) {
-                final scaffold = Scaffold.maybeOf(context);
-                final canDrawer = scaffold?.hasDrawer ?? false;
+                final drawer = _drawerHost(context);
                 return IconButton(
-                  tooltip: canDrawer ? 'Menu' : 'Back',
+                  tooltip: drawer == null
+                      ? context.tr('back')
+                      : context.tr('menu'),
                   onPressed: () {
-                    if (canDrawer) {
-                      scaffold!.openDrawer();
+                    if (drawer == null) {
+                      AppNav.back();
                     } else {
-                      Navigator.of(context).maybePop();
+                      drawer.openDrawer();
                     }
                   },
                   icon: Icon(
-                    canDrawer ? Icons.menu_rounded : Icons.arrow_back_rounded,
+                    drawer == null
+                        ? Icons.arrow_back_rounded
+                        : Icons.menu_rounded,
                   ),
                 );
               },
@@ -50,6 +56,21 @@ class YStreamHeader extends StatelessWidget {
       ),
     );
   }
+}
+
+ScaffoldState? _drawerHost(BuildContext context) {
+  final nearest = Scaffold.maybeOf(context);
+  if (nearest != null && nearest.hasDrawer) return nearest;
+  ScaffoldState? host;
+  context.visitAncestorElements((element) {
+    final state = element is StatefulElement ? element.state : null;
+    if (state is ScaffoldState && state.hasDrawer) {
+      host = state;
+      return false;
+    }
+    return true;
+  });
+  return host;
 }
 
 class AppDrawer extends StatelessWidget {
@@ -67,18 +88,20 @@ class AppDrawer extends StatelessWidget {
               padding: EdgeInsets.fromLTRB(24, 28, 24, 8),
               child: YStreamWordmark(size: 24),
             ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(24, 0, 24, 4),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
               child: Text(
-                'OLED luxury playback',
-                style: TextStyle(color: AppColors.textSecondary),
+                context.tr('oledPlayback'),
+                style: const TextStyle(color: AppColors.textSecondary),
               ),
             ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(24, 0, 24, 20),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
               child: Text(
-                'Build ${AppConstants.versionLabel}',
-                style: TextStyle(
+                context.tr('buildLabel', {
+                  'version': AppConstants.versionLabel,
+                }),
+                style: const TextStyle(
                   color: AppColors.cyan,
                   fontSize: 12,
                   letterSpacing: 0.4,
@@ -89,8 +112,16 @@ class AppDrawer extends StatelessWidget {
             const Divider(color: AppColors.border, height: 1),
             _link(
               context,
+              Icons.library_music_rounded,
+              context.tr('localMusic'),
+              (host) {
+                AppNav.to(const LocalMusicScreen());
+              },
+            ),
+            _link(
+              context,
               Icons.download_rounded,
-              'Downloads Manager',
+              context.tr('downloadsManager'),
               (_) => MainNavigationScaffold.select(
                 context,
                 MainNavigationScaffold.downloads,
@@ -100,18 +131,16 @@ class AppDrawer extends StatelessWidget {
             _link(
               context,
               Icons.system_update_alt_rounded,
-              'Check for Updates',
+              context.tr('checkUpdates'),
               _showUpdates,
             ),
-            _link(context, Icons.tune_rounded, 'Settings', (host) {
-              Navigator.of(host).push(
-                MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-              );
+            _link(context, Icons.tune_rounded, context.tr('settings'), (host) {
+              AppNav.to(const SettingsScreen());
             }),
             _link(
               context,
               Icons.chat_bubble_outline_rounded,
-              'Send Feedback',
+              context.tr('sendFeedback'),
               _sendFeedback,
             ),
             const Spacer(),
@@ -142,10 +171,10 @@ class AppDrawer extends StatelessWidget {
         final host = Navigator.of(context).overlay?.context ?? context;
         if (popAfter) {
           onTap(context);
-          Navigator.of(context).pop();
+          AppNav.back();
           return;
         }
-        Navigator.of(context).pop();
+        AppNav.back();
         onTap(host);
       },
     );
@@ -158,14 +187,14 @@ void _showUpdates(BuildContext host) {
     builder: (context) {
       return AlertDialog(
         backgroundColor: AppColors.surface,
-        title: const Text('Check for Updates'),
-        content: const Text(
-          'Y-STREAM ${AppConstants.versionLabel} is the build installed on this device.',
+        title: Text(context.tr('checkUpdates')),
+        content: Text(
+          context.tr('updatesBody', {'version': AppConstants.versionLabel}),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
+            child: Text(context.tr('close')),
           ),
         ],
       );
@@ -180,21 +209,21 @@ Future<void> _sendFeedback(BuildContext host) async {
     builder: (context) {
       return AlertDialog(
         backgroundColor: AppColors.surface,
-        title: const Text('Send Feedback'),
+        title: Text(context.tr('sendFeedback')),
         content: TextField(
           controller: note,
           minLines: 3,
           maxLines: 5,
-          decoration: const InputDecoration(hintText: 'What should change?'),
+          decoration: InputDecoration(hintText: context.tr('feedbackHint')),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('cancel')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Copy'),
+            child: Text(context.tr('copy')),
           ),
         ],
       );
@@ -208,6 +237,6 @@ Future<void> _sendFeedback(BuildContext host) async {
   );
   if (!host.mounted) return;
   ScaffoldMessenger.of(host).showSnackBar(
-    const SnackBar(content: Text('Feedback copied to the clipboard.')),
+    SnackBar(content: Text(host.tr('feedbackCopied'))),
   );
 }
