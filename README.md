@@ -15,9 +15,30 @@ Play, browse, and save videos with a dark cinema interface, background audio, an
 
 <br/>
 
+<a href="https://github.com/bakhtidaoud/y-stream/releases/latest/download/Y-STREAM-1.0.0-arm64-v8a.apk">
+  <img src="https://img.shields.io/badge/Download-APK-FF2A3A?style=for-the-badge&logo=android&logoColor=white" alt="Download Y-STREAM APK" />
+</a>
+
+<br/>
+<br/>
+
 `com.ystream.y_stream` · version `1.0.0` · build `1`
 
 </div>
+
+---
+
+## Download
+
+Most phones should install the **arm64-v8a** APK. It is the smallest build for current Android devices.
+
+| Device | APK | Size |
+| --- | --- | --- |
+| Modern phones and tablets, 64-bit ARM | [Y-STREAM-1.0.0-arm64-v8a.apk](https://github.com/bakhtidaoud/y-stream/releases/download/v1.0.0/Y-STREAM-1.0.0-arm64-v8a.apk) | 36.9 MB |
+| Older 32-bit ARM phones | [Y-STREAM-1.0.0-armeabi-v7a.apk](https://github.com/bakhtidaoud/y-stream/releases/download/v1.0.0/Y-STREAM-1.0.0-armeabi-v7a.apk) | 56.3 MB |
+| Android emulators and x86_64 devices | [Y-STREAM-1.0.0-x86_64.apk](https://github.com/bakhtidaoud/y-stream/releases/download/v1.0.0/Y-STREAM-1.0.0-x86_64.apk) | 39.7 MB |
+
+All builds are on the [latest release](https://github.com/bakhtidaoud/y-stream/releases/latest).
 
 ---
 
