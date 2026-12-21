@@ -595,6 +595,7 @@ class MediaSessionController extends GetxController
             'title': playback.video.title,
             'author': playback.video.author,
             'playing': player.state.playing,
+            'thumbnail': playback.video.thumbnailUrl,
           });
     } catch (error) {
       debugPrint('Playback notification skipped: $error');

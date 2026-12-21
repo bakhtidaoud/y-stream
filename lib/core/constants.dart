@@ -17,8 +17,8 @@ abstract final class AppColors {
 
 abstract final class AppConstants {
   static const appName = 'Y-STREAM';
-  static const versionName = '1.0.0';
-  static const buildNumber = '1';
+  static const versionName = '1.0.1';
+  static const buildNumber = '2';
   static const versionLabel = '$versionName ($buildNumber)';
   static const sessionChannel = 'com.ystream/session';
   static const sessionCookieKey = 'ystream.session.cookie';

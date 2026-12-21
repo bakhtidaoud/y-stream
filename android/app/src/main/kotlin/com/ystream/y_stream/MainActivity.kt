@@ -118,7 +118,8 @@ class MainActivity : FlutterActivity() {
                     val title = call.argument<String>("title") ?: "Y-STREAM"
                     val author = call.argument<String>("author") ?: ""
                     val playing = call.argument<Boolean>("playing") == true
-                    showPlayback(title, author, playing)
+                    val thumbnail = call.argument<String>("thumbnail") ?: ""
+                    showPlayback(title, author, playing, thumbnail)
                     result.success(null)
                 }
                 "hidePlayback" -> {
@@ -142,11 +143,17 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun showPlayback(title: String, author: String, playing: Boolean) {
+    private fun showPlayback(
+        title: String,
+        author: String,
+        playing: Boolean,
+        thumbnail: String,
+    ) {
         val intent = Intent(this, PlaybackService::class.java)
             .putExtra(PlaybackService.EXTRA_TITLE, title)
             .putExtra(PlaybackService.EXTRA_AUTHOR, author)
             .putExtra(PlaybackService.EXTRA_PLAYING, playing)
+            .putExtra(PlaybackService.EXTRA_THUMBNAIL, thumbnail)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)
         } else {

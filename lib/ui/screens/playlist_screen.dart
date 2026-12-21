@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../controllers/network_controller.dart';
@@ -10,6 +8,7 @@ import '../../models/video_model.dart';
 import '../../services/search_service.dart';
 import '../../services/settings_service.dart';
 import '../playback.dart';
+import '../widgets/empty_state.dart';
 import '../widgets/video_card.dart';
 
 class PlaylistScreen extends StatefulWidget {
@@ -47,6 +46,10 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       return;
     }
     if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final details = await YStreamScope.of(context).search
           .playlist(widget.playlistId);
@@ -149,19 +152,24 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       backgroundColor: AppColors.background,
       appBar: AppBar(
         backgroundColor: AppColors.background,
-        title: Text(title.isEmpty ? context.tr('playlist') : title),
+        title: Text(
+          title.isEmpty ? context.tr('playlist') : title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const _PlaylistSkeleton()
           : details == null
-          ? Center(
-              child: Text(
-                _error ?? context.tr('playlistUnavailable'),
-                style: const TextStyle(color: AppColors.textSecondary),
-              ),
+          ? YStreamEmpty(
+              icon: Icons.queue_music_rounded,
+              title: context.tr('playlist'),
+              message: _error ?? context.tr('playlistUnavailable'),
+              actionLabel: context.tr('tryAgain'),
+              onAction: _load,
             )
           : ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
               itemCount: details.videos.length + 1,
               itemBuilder: (context, index) {
                 if (index == 0) return _header(details);
@@ -181,135 +189,387 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
     final count = playlist.videoCount ?? videos.length;
     final title = playlist.title.isEmpty ? widget.title : playlist.title;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: SizedBox(
-          height: 248,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              YStreamImage(url: thumb),
-              BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                child: const ColoredBox(color: Color(0x9916161E)),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title.isEmpty ? context.tr('playlist') : title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.headlineSmall
-                          ?.copyWith(fontWeight: FontWeight.w700),
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  YStreamImage(url: thumb),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x220F0F13), Color(0xE60F0F13)],
+                      ),
                     ),
-                    const Spacer(),
-                    if (playlist.author.isNotEmpty)
-                      Text(
-                        playlist.author,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                  ),
+                  PositionedDirectional(
+                    start: 14,
+                    top: 14,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xCC0F0F13),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Text(
+                        context.tr('playlist').toUpperCase(),
                         style: const TextStyle(
                           color: AppColors.cyan,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.1,
                         ),
                       ),
-                    const SizedBox(height: 4),
-                    Text(
-                      context.tr('videosCount', {'count': '$count'}),
-                      style: const TextStyle(color: AppColors.textSecondary),
                     ),
-                    const SizedBox(height: 12),
-                    Row(
+                  ),
+                  PositionedDirectional(
+                    start: 16,
+                    end: 16,
+                    bottom: 16,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: FilledButton.icon(
-                            onPressed: videos.isEmpty
-                                ? null
-                                : () => _playAll(videos),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: AppColors.crimson,
-                              foregroundColor: Colors.white,
-                            ),
-                            icon: const Icon(Icons.play_arrow_rounded),
-                            label: Text(context.tr('playAll')),
+                        Text(
+                          title.isEmpty ? context.tr('playlist') : title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 24,
+                            height: 1.15,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: videos.isEmpty || _downloadingAll
-                                ? null
-                                : () => _downloadAll(videos),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: Colors.white,
-                              side: const BorderSide(color: AppColors.cyan),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            if (playlist.author.isNotEmpty)
+                              _MetaChip(
+                                icon: Icons.person_rounded,
+                                label: playlist.author,
+                              ),
+                            _MetaChip(
+                              icon: Icons.playlist_play_rounded,
+                              label: context.tr('videosCount', {
+                                'count': '$count',
+                              }),
                             ),
-                            icon: const Icon(Icons.download_rounded),
-                            label: Text(
-                              _downloadingAll
-                                  ? context.tr('queuing')
-                                  : context.tr('downloadAll'),
-                            ),
-                          ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (playlist.description.trim().isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              playlist.description.trim(),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                height: 1.35,
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: videos.isEmpty ? null : () => _playAll(videos),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.crimson,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: Text(context.tr('playAll')),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: videos.isEmpty || _downloadingAll
+                      ? null
+                      : () => _downloadAll(videos),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.textPrimary,
+                    minimumSize: const Size.fromHeight(48),
+                    side: const BorderSide(color: Color(0x6600E5FF)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  icon: _downloadingAll
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.download_rounded),
+                  label: Text(
+                    _downloadingAll
+                        ? context.tr('queuing')
+                        : context.tr('downloadAll'),
+                  ),
                 ),
               ),
             ],
           ),
-        ),
+        ],
       ),
     );
   }
 
   Widget _row(List<VideoModel> videos, VideoModel video, int number) {
-    final meta = [
-      if (video.author.isNotEmpty) video.author,
-      if (video.duration != null) AppFormat.clock(video.duration),
-    ].join(' · ');
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(vertical: 4),
-      leading: SizedBox(
-        width: 28,
-        child: Text(
-          '$number',
-          style: const TextStyle(
-            color: AppColors.textMuted,
-            fontWeight: FontWeight.w700,
+    final busy = _busyId == video.id;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: AppColors.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => openPlayback(context, video, queue: videos),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 28,
+                  child: Text(
+                    number.toString().padLeft(2, '0'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: SizedBox(
+                    width: 118,
+                    height: 66,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        YStreamImage(url: video.thumbnailUrl),
+                        if (video.duration != null)
+                          PositionedDirectional(
+                            end: 6,
+                            bottom: 6,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xCC0F0F13),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                AppFormat.clock(video.duration),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        video.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontWeight: FontWeight.w700,
+                          height: 1.25,
+                        ),
+                      ),
+                      if (video.author.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          video.author,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (busy)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                else
+                  PopupMenuButton<String>(
+                    tooltip: context.tr('download'),
+                    color: AppColors.surfaceRaised,
+                    icon: const Icon(
+                      Icons.download_rounded,
+                      color: AppColors.cyan,
+                    ),
+                    onSelected: (action) =>
+                        _downloadOne(video, action == 'audio'),
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        value: 'video',
+                        child: Text(context.tr('downloadVideo')),
+                      ),
+                      PopupMenuItem(
+                        value: 'audio',
+                        child: Text(context.tr('downloadAudio')),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
           ),
         ),
       ),
-      title: Text(video.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-      subtitle: meta.isEmpty
-          ? null
-          : Text(
-              meta,
+    );
+  }
+}
+
+class _MetaChip extends StatelessWidget {
+  const _MetaChip({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xCC16161E),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: AppColors.cyan),
+          const SizedBox(width: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 180),
+            child: Text(
+              label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: AppColors.textSecondary),
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-      trailing: PopupMenuButton<String>(
-        tooltip: context.tr('download'),
-        enabled: _busyId != video.id,
-        onSelected: (action) => _downloadOne(video, action == 'audio'),
-        itemBuilder: (context) => [
-          PopupMenuItem(
-            value: 'video',
-            child: Text(context.tr('downloadVideo')),
-          ),
-          PopupMenuItem(
-            value: 'audio',
-            child: Text(context.tr('downloadAudio')),
           ),
         ],
       ),
-      onTap: () => openPlayback(context, video, queue: videos),
+    );
+  }
+}
+
+class _PlaylistSkeleton extends StatelessWidget {
+  const _PlaylistSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+      children: [
+        Container(
+          height: 196,
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppColors.border),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                height: 48,
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Container(
+                height: 48,
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        for (var i = 0; i < 5; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Container(
+              height: 86,
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: AppColors.border),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

@@ -426,6 +426,12 @@ class DownloadService extends GetxController {
         ),
       ]);
       _throwIfStopped(id);
+      if (!await videoPart.exists() ||
+          await videoPart.length() == 0 ||
+          !await audioPart.exists() ||
+          await audioPart.length() == 0) {
+        throw const HttpException('Download incomplete');
+      }
       await _mux(
         id: id,
         videoPath: videoPart.path,
@@ -657,10 +663,15 @@ class DownloadService extends GetxController {
           onProgress(1, offset, offset);
           return;
         }
-        final rangeTotal = _contentRangeTotal(response.headers['content-range']);
-        final partial = response.statusCode == 206;
+        final requested = end == null ? null : end - offset + 1;
+        final rangeTotal = _contentRangeTotal(
+          response.headers['content-range'],
+        );
+        final partial = response.statusCode == 206 || rangeTotal != null;
         if (!partial && offset > 0) {
           await response.stream.drain<void>();
+          await sink?.close();
+          sink = null;
           if (await file.exists()) await file.delete();
           offset = 0;
           continue;
@@ -683,18 +694,16 @@ class DownloadService extends GetxController {
               : (offset / total).clamp(0, 1).toDouble();
           onProgress(progress, offset, total);
         }
-        if (!ranged || !partial) break;
-        if (rangeTotal != null && offset >= rangeTotal) break;
-        if (offset == before) {
+        final received = offset - before;
+        if (received <= 0) {
           throw const HttpException('Download stalled');
         }
-        final chunkLength = response.contentLength;
-        if (rangeTotal == null &&
-            chunkLength != null &&
-            chunkLength < _chunkBytes) {
-          break;
-        }
-        if (rangeTotal == null && chunkLength == null) break;
+        if (rangeTotal != null && offset >= rangeTotal) break;
+        if (!ranged || requested == null) break;
+        if (received < requested) break;
+      }
+      if (total > 0 && offset < total) {
+        throw const HttpException('Download incomplete');
       }
       await sink?.flush();
       await sink?.close();
@@ -720,6 +729,27 @@ class DownloadService extends GetxController {
     final raw = header.substring(slash + 1).trim();
     if (raw == '*') return null;
     return int.tryParse(raw);
+  }
+
+  String? _muxDetail(String? logs) {
+    if (logs == null || logs.trim().isEmpty) return null;
+    final lines = logs
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    for (final line in lines.reversed) {
+      final lower = line.toLowerCase();
+      if (lower.contains('error') ||
+          lower.contains('invalid') ||
+          lower.contains('failed') ||
+          lower.contains('matches no streams')) {
+        return line.length > 140 ? line.substring(0, 140) : line;
+      }
+    }
+    final last = lines.isEmpty ? null : lines.last;
+    if (last == null) return null;
+    return last.length > 140 ? last.substring(0, 140) : last;
   }
 
   Future<void> _mux({
@@ -749,6 +779,30 @@ class DownloadService extends GetxController {
       if (extension == 'mp4') ...['-movflags', '+faststart'],
       outputPath,
     ];
+    try {
+      await _runMux(id, args, duration);
+    } catch (error) {
+      if (_canceled.contains(id) || _paused.contains(id)) rethrow;
+      debugPrint('Mapped mux failed: $error');
+      await _runMux(id, [
+        '-y',
+        '-i',
+        videoPath,
+        '-i',
+        audioPath,
+        '-c',
+        'copy',
+        if (extension == 'mp4') ...['-movflags', '+faststart'],
+        outputPath,
+      ], duration);
+    }
+  }
+
+  Future<void> _runMux(
+    String id,
+    List<String> args,
+    Duration? duration,
+  ) async {
     final done = Completer<void>();
     final session = await FFmpegKit.executeWithArgumentsAsync(
       args,
@@ -760,8 +814,15 @@ class DownloadService extends GetxController {
           } else if (_canceled.contains(id)) {
             done.completeError(StateError('Download canceled'));
           } else {
+            final logs = await session.getAllLogsAsString();
+            final detail = _muxDetail(logs);
+            debugPrint('Mux failed (${code?.getValue()}): $logs');
             done.completeError(
-              StateError('Mux failed (${code?.getValue() ?? 'unknown'})'),
+              StateError(
+                detail == null
+                    ? 'Mux failed (${code?.getValue() ?? 'unknown'})'
+                    : 'Mux failed: $detail',
+              ),
             );
           }
         }
@@ -816,9 +877,8 @@ class DownloadService extends GetxController {
         'Accept-Encoding': 'identity',
       },
     ];
-    final target = _rangeUrl(url, existing, end);
     for (final headers in profiles) {
-      final request = http.Request('GET', target)..headers.addAll(headers);
+      final request = http.Request('GET', url)..headers.addAll(headers);
       if (end != null) {
         request.headers['Range'] = 'bytes=$existing-$end';
       } else if (existing > 0) {
@@ -831,13 +891,6 @@ class DownloadService extends GetxController {
       await response.stream.drain<void>();
     }
     return null;
-  }
-
-  Uri _rangeUrl(Uri url, int start, int? end) {
-    if (end == null || !url.host.contains('googlevideo.com')) return url;
-    final params = Map<String, String>.from(url.queryParameters);
-    params['range'] = '$start-$end';
-    return url.replace(queryParameters: params);
   }
 
   Future<void> _prepareAccess() async {
